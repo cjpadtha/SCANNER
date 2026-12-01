@@ -1,0 +1,171 @@
+//@version=6
+// Liquidity Sweep Model (Cole, 2026-12-01) — a SEPARATE model from ★ MAIN.
+// Lines: prior-day high/low (PDH/PDL, regular session), overnight high/low (18:00-09:30), Asia (20:00-00:00 ET),
+// London (02:00-05:00 ET), today's 15-minute opening range (09:30-09:45, the "9:45 candle"), today's regular-session high/low.
+// Sweep = a candle wicks beyond a level and CLOSES back inside → marked on the chart (possible reversal).
+// Optional trades: fade the sweep at the candle close, stop just beyond the wick, take-profit = target R (always > 1R), flat 15:55.
+// Size: risk $ ÷ (stop points × point value); skip if 1 contract risks more than the risk $ (same "size + skip" rule as ★ MAIN).
+// 4-year NQ test (vault: Research/2026-12-01 Liquidity sweep model): sweep fades are NOT positive in all periods for any level type;
+// best were overnight / Asia levels in 2025 only. Use the lines for context; treat the trades as a test, not a proven edge.
+// Chart: NQ1! / MNQ1! 5-minute, regular + extended hours (needs overnight bars for ON / Asia / London). Simulation only.
+strategy("Liquidity Sweep Model", "LIQ SWEEP", overlay = true, initial_capital = 50000, max_lines_count = 300, max_labels_count = 300,
+     commission_type = strategy.commission.cash_per_contract, commission_value = 1, process_orders_on_close = true)
+
+// ── inputs
+grpL = "Levels (lines)"
+showPD  = input.bool(true, "Prior day high / low", group = grpL)
+showON  = input.bool(true, "Overnight high / low (18:00-09:30)", group = grpL)
+showAS  = input.bool(true, "Asia high / low (20:00-00:00)", group = grpL)
+showLN  = input.bool(true, "London high / low (02:00-05:00)", group = grpL)
+showOR  = input.bool(true, "Opening range 09:30-09:45 high / low", group = grpL)
+showDY  = input.bool(true, "Today's regular-session high / low", group = grpL)
+grpT = "Trades (test mode)"
+doTrade = input.bool(false, "Take sweep trades (strategy test)", group = grpT)
+useTrend = input.bool(true, "Only in the daily-trend direction (prior close vs 20-day EMA)", group = grpT)
+tStart  = input.int(930, "Trade window start (HHMM ET)", group = grpT)
+tEnd    = input.int(1500, "Trade window end (HHMM ET)", group = grpT)
+tgtR    = input.float(2.0, "Take-profit (R, must be > 1)", minval = 1.1, step = 0.1, group = grpT)
+buf     = input.float(2.0, "Stop buffer beyond the wick (points)", minval = 0, group = grpT)
+riskUsd = input.float(250, "Risk per trade ($)", minval = 10, group = grpT)
+useSkip = input.bool(true, "Skip if 1 contract risks more than the risk $", group = grpT)
+maxQty  = input.int(50, "Max contracts", minval = 1, group = grpT)
+
+// ── time (New York)
+string TZ = "America/New_York"
+int mn = hour(time, TZ) * 60 + minute(time, TZ)
+int hhmm = hour(time, TZ) * 100 + minute(time, TZ)
+bool isRth = mn >= 570 and mn < 960
+bool rthStart = isRth and not (mn[1] >= 570 and mn[1] < 960)
+bool newON = mn >= 1080 and not (mn[1] >= 1080)            // 18:00 start of the overnight session
+
+// ── session levels
+var float pdh = na
+var float pdl = na
+var float dH = na
+var float dL = na
+var float onH = na
+var float onL = na
+var float asH = na
+var float asL = na
+var float lnH = na
+var float lnL = na
+var float orH = na
+var float orL = na
+var float onHc = na
+var float onLc = na
+var float asHc = na
+var float asLc = na
+var float lnHc = na
+var float lnLc = na
+if newON
+    onHc := high
+    onLc := low
+    asHc := na
+    asLc := na
+    lnHc := na
+    lnLc := na
+else if not isRth
+    onHc := math.max(nz(onHc, high), high)
+    onLc := math.min(nz(onLc, low), low)
+if mn >= 1200 or mn < 0
+    asHc := math.max(nz(asHc, high), high)
+    asLc := math.min(nz(asLc, low), low)
+if mn >= 120 and mn < 300
+    lnHc := math.max(nz(lnHc, high), high)
+    lnLc := math.min(nz(lnLc, low), low)
+if rthStart
+    pdh := dH
+    pdl := dL
+    onH := onHc
+    onL := onLc
+    asH := asHc
+    asL := asLc
+    lnH := lnHc
+    lnL := lnLc
+    dH := high
+    dL := low
+    orH := high
+    orL := low
+else if isRth
+    dH := math.max(dH, high)
+    dL := math.min(dL, low)
+    if mn < 585
+        orH := math.max(orH, high)
+        orL := math.min(orL, low)
+
+// daily trend: prior daily close vs its 20-day EMA
+[dC, dE] = request.security(syminfo.tickerid, "D", [close[1], ta.ema(close, 20)[1]], lookahead = barmerge.lookahead_on)
+int dTrend = na(dE) ? 0 : dC > dE ? 1 : -1
+
+// ── lines for the current day (redrawn each bar, kept short)
+var array<line> lns = array.new<line>()
+var array<label> lbs = array.new<label>()
+var int sesBar = na
+if rthStart
+    sesBar := bar_index
+f_line(float y, string txt, color col, bool on) =>
+    if on and not na(y) and not na(sesBar)
+        int x1 = math.max(sesBar, bar_index - 4900)
+        array.push(lns, line.new(x1, y, bar_index + 5, y, color = col, width = 1, style = line.style_solid))
+        array.push(lbs, label.new(bar_index + 5, y, txt, style = label.style_label_left, color = color.new(color.black, 100), textcolor = col, size = size.tiny))
+if barstate.islast
+    for l in lns
+        line.delete(l)
+    for b in lbs
+        label.delete(b)
+    array.clear(lns)
+    array.clear(lbs)
+    f_line(pdh, "PDH", color.red, showPD)
+    f_line(pdl, "PDL", color.green, showPD)
+    f_line(onH, "ON high", color.purple, showON)
+    f_line(onL, "ON low", color.purple, showON)
+    f_line(asH, "Asia high", color.teal, showAS)
+    f_line(asL, "Asia low", color.teal, showAS)
+    f_line(lnH, "London high", color.blue, showLN)
+    f_line(lnL, "London low", color.blue, showLN)
+    f_line(mn >= 585 or not isRth ? orH : na, "OR15 high (9:45)", color.orange, showOR)
+    f_line(mn >= 585 or not isRth ? orL : na, "OR15 low (9:45)", color.orange, showOR)
+    f_line(dH[1], "Day high", color.gray, showDY)
+    f_line(dL[1], "Day low", color.gray, showDY)
+
+// ── sweep detection on each closed candle (regular session); each level fires once per day
+var string fired = ""
+if rthStart
+    fired := ""
+int sDir = 0
+float sExt = na
+string sName = ""
+f_sweep(float lvl, string nm, bool isHigh, bool on) =>
+    bool hit = false
+    if on and isRth and not na(lvl) and not str.contains(fired, nm + ";")
+        hit := isHigh ? (high > lvl and close < lvl) : (low < lvl and close > lvl)
+    hit
+// priority: wider liquidity first
+levels = array.from(pdh, pdl, onH, onL, asH, asL, lnH, lnL, orH, orL, dH[1], dL[1])
+names  = array.from("PDH", "PDL", "ON high", "ON low", "Asia high", "Asia low", "London high", "London low", "OR15 high", "OR15 low", "Day high", "Day low")
+shows  = array.from(showPD, showPD, showON, showON, showAS, showAS, showLN, showLN, showOR and mn >= 585, showOR and mn >= 585, showDY and mn >= 600, showDY and mn >= 600)
+for i = 0 to array.size(levels) - 1
+    bool isH = i % 2 == 0
+    if f_sweep(array.get(levels, i), array.get(names, i), isH, array.get(shows, i))
+        fired := fired + array.get(names, i) + ";"
+        label.new(bar_index, isH ? high : low, "Sweep " + array.get(names, i), style = isH ? label.style_label_down : label.style_label_up,
+             color = isH ? color.new(color.red, 15) : color.new(color.teal, 15), textcolor = color.white, size = size.tiny)
+        if sDir == 0
+            sDir := isH ? -1 : 1
+            sExt := isH ? high : low
+            sName := array.get(names, i)
+        alert("Liquidity sweep: " + array.get(names, i) + (isH ? " (wick above, closed below → possible short)" : " (wick below, closed above → possible long)") + " @ " + str.tostring(close, format.mintick), alert.freq_once_per_bar_close)
+
+// ── optional trades
+if doTrade and sDir != 0 and strategy.position_size == 0 and hhmm >= tStart and hhmm <= tEnd and (not useTrend or sDir == dTrend)
+    float stp = sExt - sDir * buf
+    float pts = math.abs(close - stp)
+    bool tooWide = useSkip and pts * syminfo.pointvalue > riskUsd
+    if pts > 0 and not tooWide
+        int qty = int(math.max(1, math.min(maxQty, math.floor(riskUsd / (pts * syminfo.pointvalue)))))
+        float tp = close + sDir * tgtR * pts
+        string id = sDir == 1 ? "L" : "S"
+        strategy.entry(id, sDir == 1 ? strategy.long : strategy.short, qty = qty, comment = sName)
+        strategy.exit(id + "X", id, stop = stp, limit = tp)
+if strategy.position_size != 0 and isRth and mn >= 955
+    strategy.close_all(comment = "15:55")
