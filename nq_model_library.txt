@@ -42,9 +42,11 @@ string M9  = "#9 SWEEP · order flow"
 string M10 = "#10 ORB30 · daily trend"
 model    = input.string(M0, "Model to trade", options = [M0, M1, M2, M3, M4, M5, M6, M7, M8, M9, M10])
 simDays  = input.int(30, "Simulate the last N days", minval = 1, maxval = 120)
-riskUsd  = input.float(500, "Risk per trade ($) — contracts = risk ÷ (stop points × point value)", minval = 50, step = 50,
+riskUsd  = input.float(250, "Risk per trade ($) — contracts = risk ÷ (stop points × point value)", minval = 50, step = 50,
      tooltip = "Topstep 50K research: $500 ≈ 54% pass / 34% blown over 2026 starts (typically 4–8 weeks). $300 = fewer blow-ups, slower. 3-day passes aren't realistic with this model.")
 maxQty   = input.int(50, "Max contracts (Topstep 50K: 50 micros)", minval = 1)
+useSkip  = input.bool(true, "★ MAIN: skip trades where 1 contract risks more than the risk per trade", tooltip = "Cole, 2026-12-01 (\"yes size + skip\"): $250 risk; on MNQ a stop wider than 125 pts is skipped. Test: pass 44% / 67% / 93% (2023-24 / 2025 / 2026) vs 33% / 46% / 64% at $500 without the skip.")
+skipPct  = input.float(0.47, "QQQ mode: skip if the stop is wider than this % (≈125 MNQ pts)", minval = 0.05, step = 0.01)
 useON    = input.bool(true, "★ MAIN ③ overnight leg (fallback)", tooltip = "Added 2026-11-22 (Cole). At 18:00 ET go LONG only if the daily trend is up AND today's MAIN trades did not finish positive (no trade, or net ≤ 0). Stop = 0.5 × 20-day average overnight range; exit 09:25 ET. Test 2023–26: Topstep pass 47% / 72% / 82% (2023-24 / 2025 / 2026) vs MAIN alone 35% / 23% / 88%.")
 onK      = input.float(0.5, "Overnight stop = k × 20-day avg overnight range", step = 0.05)
 grpD     = "Display (keep it clean)"
@@ -358,6 +360,16 @@ var float pStop = na
 bool showPos = input.bool(true, "Position boxes (TP green, SL red, entry line, result)", group = "Display (keep it clean)")
 
 bool canTrade = inWindow and strategy.position_size == 0 and not (mSetup == "FIRST" and tradedToday) and (d == 1 ? stp < close : stp > close)
+// ★ MAIN size + skip (Cole, 2026-12-01): a signal whose 1-contract risk exceeds the budget is skipped, but still counts as the day's trade
+bool tooWide = mSetup == "MAIN" and useSkip and not na(stp) and (proxy ? math.abs(close - stp) / close * 100 > skipPct : math.abs(close - stp) * syminfo.pointvalue > riskUsd)
+if d != 0 and canTrade and tooWide
+    if f_pass("daily", d)
+        tradedToday := true
+    if why == "ORB15" and f_pass("both", d)
+        tradedA := true
+    label.new(bar_index, d == 1 ? low : high, "SKIP " + why + " (stop " + str.tostring(math.abs(close - stp), "#") + " pts)", style = d == 1 ? label.style_label_up : label.style_label_down,
+         color = color.new(color.gray, 20), textcolor = color.white, size = size.tiny)
+    d := 0
 if d != 0 and canTrade
     string id = d == 1 ? "L" : "S"
     float stopPts = math.abs(close - stp)
@@ -454,7 +466,7 @@ if legEnd and not na(legHi)
     legHi := na
     legLo := na
 float legAvg = array.size(legRngs) >= 10 ? array.avg(legRngs) : na
-if useON and not proxy and mSetup == "MAIN" and legStart and inWindow and strategy.position_size == 0 and dTrend == 1 and dayR <= 0 and not na(legAvg)
+if useON and not proxy and mSetup == "MAIN" and legStart and inWindow and strategy.position_size == 0 and dTrend == 1 and dayR <= 0 and not na(legAvg) and not (useSkip and onK * legAvg * syminfo.pointvalue > riskUsd)
     float oRisk = onK * legAvg
     float oStp = close - oRisk
     int oQty = int(math.max(1, math.min(maxQty, math.floor(riskUsd / (oRisk * syminfo.pointvalue)))))
