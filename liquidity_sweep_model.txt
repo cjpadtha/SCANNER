@@ -98,7 +98,7 @@ else if isRth
 int dTrend = na(dE) ? 0 : dC > dE ? 1 : -1
 
 // ── lines: plotted step lines (always render; show every day's levels, not just today's)
-bool afterOR = isRth and mn >= 585
+bool afterOR = not (isRth and mn < 585)          // from 9:45 until the next 9:30 open (incl. evening + overnight)
 plot(showPD ? pdh : na, "PDH (prior day high)", color.red, 2, plot.style_linebr)
 plot(showPD ? pdl : na, "PDL (prior day low)", color.green, 2, plot.style_linebr)
 plot(showON ? onH : na, "Overnight high", color.purple, 1, plot.style_linebr)
@@ -109,8 +109,8 @@ plot(showLN ? lnH : na, "London high", color.blue, 1, plot.style_linebr)
 plot(showLN ? lnL : na, "London low", color.blue, 1, plot.style_linebr)
 plot(showOR and afterOR ? orH : na, "OR15 high (9:30-9:45)", color.orange, 2, plot.style_linebr)
 plot(showOR and afterOR ? orL : na, "OR15 low (9:30-9:45)", color.orange, 2, plot.style_linebr)
-plot(showDY and isRth ? dH : na, "Day high", color.gray, 1, plot.style_stepline)
-plot(showDY and isRth ? dL : na, "Day low", color.gray, 1, plot.style_stepline)
+plot(showDY ? dH : na, "Day high (regular session; held after 4 PM)", color.gray, 1, plot.style_stepline)
+plot(showDY ? dL : na, "Day low (regular session; held after 4 PM)", color.gray, 1, plot.style_stepline)
 // names at the right edge (last bar only)
 var array<label> lbs = array.new<label>()
 f_tag(float y, string txt, color col, bool on) =>
@@ -180,7 +180,7 @@ f_key(int r, color c, string t) =>
     table.cell(key, 0, r, "━━", text_color = c, text_size = size.small)
     table.cell(key, 1, r, t, text_color = color.white, text_size = size.small, text_halign = text.align_left)
 if showKey and barstate.islast
-    f_key(0, color.orange, "OR15 high / low (9:30-9:45)")
+    f_key(0, color.orange, "OR15 high / low (9:30-9:45, shown to next 9:30)")
     f_key(1, color.red, "PDH: prior day high")
     f_key(2, color.green, "PDL: prior day low")
     f_key(3, color.purple, "Overnight high / low (6PM-9:30)")
