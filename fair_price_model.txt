@@ -24,9 +24,11 @@ onNew   = input.bool(true, "toward NEW FAIR", inline = "src2", group = grpT)
 onHour  = input.bool(true, "toward hourly fair", inline = "src2", group = grpT)
 onOwn   = input.bool(true, "toward your own times", inline = "src2", group = grpT)
 onMan   = input.bool(true, "toward MY FAIR (manual)", inline = "src3", group = grpT)
+on830   = input.bool(true, "toward 8:30 fair", inline = "src3", group = grpT)
 grpS = "Sessions"
 hoursMode = input.string("Regular + evening (9:30 AM–4 PM, 6–9:30 PM)", "Trade during", options = ["Regular hours only (9:30 AM–4 PM)", "Regular + evening (9:30 AM–4 PM, 6–9:30 PM)", "Evening only (6–9:30 PM)", "Overnight only (6 PM–9:30 AM)", "All hours (regular + overnight)", "Custom hours (below)"], group = grpS)
 customSess = input.session("1800-0930", "Custom hours (ET)", group = grpS)
+use830 = input.bool(true, "8:30–9:00 AM window: fair price = 8:30 open, trades allowed in this window", group = grpS)
 lookback = input.string("All loaded history", "Show trades from", options = ["All loaded history", "Today only", "Past 24 hours", "Past 48 hours", "Past week"], group = grpS)
 grpR = "Rules"
 validPts = input.float(40, "Valid if minute-5 close within (pts) of the open", minval = 1, group = grpR)
@@ -94,7 +96,8 @@ bool hrsOK = hoursMode == "Regular hours only (9:30 AM–4 PM)" ? inDay :
 int dayStart = timestamp(TZ, year(timenow, TZ), month(timenow, TZ), dayofmonth(timenow, TZ), 0, 0)
 int lookFrom = lookback == "Today only" ? dayStart : lookback == "Past 24 hours" ? timenow - 86400000 : lookback == "Past 48 hours" ? timenow - 2 * 86400000 : lookback == "Past week" ? timenow - 7 * 86400000 : 0
 bool lookOK = time >= lookFrom
-bool tradeOK = hrsOK and lookOK
+bool in830 = use830 and mn >= 510 and mn < 540
+bool tradeOK = (hrsOK or in830) and lookOK
 
 var float fair = na
 var bool valid = false
@@ -146,6 +149,21 @@ if not na(myFairEnd) and bar_index >= myFairEnd and inSes and not myFair
     label.new(bar_index, fair, "back to previous fair", style = label.style_label_right, color = color.new(color.fuchsia, 30), textcolor = color.white, size = size.tiny)
 if sesStart
     myFairEnd := na
+// 8:30–9:00 AM fair price window
+var float fairPre830 = na
+var string srcPre830 = ""
+if use830 and mn == 510
+    fairPre830 := fair
+    srcPre830 := fairSrc
+    fair := open
+    fairSrc := "830"
+    valid := true
+    fairLn := line.new(bar_index, open, bar_index + 1, open, color = color.new(color.orange, 0), width = 2)
+    label.new(bar_index, open, "8:30 FAIR", style = label.style_label_right, color = color.new(color.orange, 10), textcolor = color.black, size = size.tiny)
+if use830 and mn == 540 and not na(fairPre830)
+    fair := fairPre830
+    fairSrc := srcPre830
+    fairPre830 := na
 if inEve and useAsia and mn == 1200
     fair := open
     fairSrc := "8pm"
@@ -173,7 +191,7 @@ if manActive
     fair := manPrice
     valid := true
 string srcNow = manActive ? "man" : fairSrc
-bool srcOK = srcNow == "930" ? on930 : srcNow == "6pm" ? on6pm : srcNow == "8pm" ? on8pm : srcNow == "new" ? onNew : srcNow == "hour" ? onHour : srcNow == "own" ? onOwn : srcNow == "man" ? onMan : true
+bool srcOK = srcNow == "930" ? on930 : srcNow == "6pm" ? on6pm : srcNow == "8pm" ? on8pm : srcNow == "new" ? onNew : srcNow == "hour" ? onHour : srcNow == "own" ? onOwn : srcNow == "man" ? onMan : srcNow == "830" ? on830 : true
 float body = math.abs(close - open)
 float avgB = ta.sma(body, 20)[1]
 float rng = high - low
@@ -192,7 +210,7 @@ if sesStart or (not na(fair) and low <= fair and high >= fair) or fair != fair[1
 bool blockL = maxLossDir > 0 and lossL >= maxLossDir
 bool blockS = maxLossDir > 0 and lossS >= maxLossDir
 var bool revLock = false
-if sesStart or (inEve and useAsia and mn == 1200) or (useHour and inSes and minute(time, TZ) == 0) or myFair or (manActive and not manActive[1]) or (manActive[1] and not manActive)
+if sesStart or (use830 and (mn == 510 or mn == 540)) or (inEve and useAsia and mn == 1200) or (useHour and inSes and minute(time, TZ) == 0) or myFair or (manActive and not manActive[1]) or (manActive[1] and not manActive)
     revLock := false
 if revLock and low <= fair and high >= fair
     revLock := false
@@ -263,6 +281,7 @@ var int lastClosed = 0
 var float tStop = na
 var float tTarget = na
 var string tId = ""
+var bool tFrom830 = false
 var bool tCount = true
 if (strategy.position_size != 0 or strategy.opentrades > 0) and not na(slBox)
     box.set_right(slBox, bar_index)
@@ -334,9 +353,10 @@ if tradesOn and srcOK and ((lng and onLong) or (sht and onShort)) and inSes and 
         tStop := stp
         tTarget := fair
         tId := id
+        tFrom830 := in830
         tCount := time >= scFrom and time <= scTo and (scHours == "0000-0000" or not na(time(timeframe.period, scHours, TZ)))
         alert("Fair price " + (dr == 1 ? "LONG" : "SHORT") + " @ " + str.tostring(close, format.mintick) + " stop " + str.tostring(stp, format.mintick) + " target " + str.tostring(fair, format.mintick) + " (" + str.tostring(rr, "#.0") + "R)", alert.freq_once_per_bar_close)
-if strategy.position_size != 0 and (not inSes or sesStart)
+if strategy.position_size != 0 and (not inSes or sesStart or (use830 and mn == 540 and tFrom830))
     strategy.close_all(comment = "session end")
 
 var table sb = table.new(scorePos == "Bottom left" ? position.bottom_left : scorePos == "Top left" ? position.top_left : scorePos == "Bottom right" ? position.bottom_right : scorePos == "Top right" ? position.top_right : position.middle_right, 2, 8, bgcolor = color.new(color.black, 15), border_width = 1)
