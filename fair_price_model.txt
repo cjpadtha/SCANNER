@@ -34,6 +34,7 @@ onNew   = input.bool(true, "NEW FAIR", inline = "s2", group = g2)
 onHour  = input.bool(true, "Hourly", inline = "s2", group = g2)
 onOwn   = input.bool(true, "My reset times", inline = "s2", group = g2)
 onMan   = input.bool(true, "MY FAIR (clicked)", inline = "s2", group = g2)
+onRc    = input.bool(true, "RE-CHECKED", inline = "s3", group = g2)
 
 g3 = "③ When to trade (New York time)"
 hoursMode  = input.string("Regular + evening (9:30 AM–4 PM, 6–9:30 PM)", "Trade during", options = ["Regular hours only (9:30 AM–4 PM)", "Regular + evening (9:30 AM–4 PM, 6–9:30 PM)", "Evening only (6–9:30 PM)", "Overnight only (6 PM–9:30 AM)", "All hours (regular + overnight)", "Custom hours (below)"], group = g3)
@@ -51,6 +52,10 @@ mvDist    = input.float(30, "…at least this far from the old fair (pts)", minv
 useAsia   = input.bool(true, "Reset at 8 PM (Asia open)", group = g4)
 useHour   = input.bool(false, "Reset every hour (:00 open)", group = g4)
 hourValid = input.bool(true, "…hourly reset must pass the 5th-minute check too", group = g4)
+useRc     = input.bool(true, "RE-CHECK fair after losses that never came close", group = g4, tooltip = "If trades keep getting stopped out and price never even got near fair price, that fair price is wrong. Fair price then moves to where price has actually been trading.")
+rcAfter   = input.int(2, "…after this many of those losses in a row", minval = 1, group = g4)
+rcClose   = input.float(50, "…never came close = got less than this % of the way to fair", minval = 10, maxval = 100, step = 5, group = g4)
+rcBars    = input.int(30, "…new fair = average price of the last (minutes)", minval = 5, group = g4)
 
 g5 = "⑤ Fair price: change it myself"
 quickFair = input.string("Off", "Reset fair price at", options = ["Off", "10:00", "10:30", "11:00", "12:00", "13:00", "14:00", "15:00"], group = g5, tooltip = "Fair price = that candle's open")
@@ -208,6 +213,22 @@ if inSes and k == 4
     if not valid
         label.new(bar_index, high, "ran away → no fair-price trades", style = label.style_label_down, color = color.new(color.gray, 30), textcolor = color.white, size = size.tiny)
 
+// RE-CHECK: losses in a row where price never came close to fair → fair moves to where price has been trading
+var bool rcPending = false
+var int missN = 0
+float rcAvg = ta.sma(close, rcBars)
+bool rcNow = false
+if rcPending and inSes and not na(rcAvg)
+    fair := rcAvg
+    fairSrc := "recheck"
+    valid := true
+    rcNow := true
+    fairLn := line.new(bar_index - rcBars + 1, rcAvg, bar_index + 1, rcAvg, color = color.new(color.aqua, 0), width = 2, style = line.style_dashed)
+    fairLbl := label.new(bar_index - rcBars + 1, rcAvg, "RE-CHECKED FAIR (" + str.tostring(rcAfter) + " losses never came close)", style = label.style_label_right, color = color.new(color.aqua, 10), textcolor = color.black, size = size.tiny)
+rcPending := false
+if sesStart or rcNow or (not na(fair) and low <= fair and high >= fair)
+    missN := 0
+
 // MANUAL fair price window (click + drag): overrides fair price ONLY between your two points; everything else uses the model's fair price
 bool manActive = manOn and manPrice > 0 and manFrom > 0 and manTo > manFrom and time >= manFrom and time <= manTo
 float fairModel = fair
@@ -215,7 +236,7 @@ if manActive
     fair := manPrice
     valid := true
 string srcNow = manActive ? "man" : fairSrc
-bool srcOK = srcNow == "930" ? on930 : srcNow == "6pm" ? on6pm : srcNow == "8pm" ? on8pm : srcNow == "new" ? onNew : srcNow == "hour" ? onHour : srcNow == "own" ? onOwn : srcNow == "man" ? onMan : srcNow == "830" ? on830 : true
+bool srcOK = srcNow == "930" ? on930 : srcNow == "6pm" ? on6pm : srcNow == "8pm" ? on8pm : srcNow == "new" ? onNew : srcNow == "hour" ? onHour : srcNow == "own" ? onOwn : srcNow == "man" ? onMan : srcNow == "830" ? on830 : srcNow == "recheck" ? onRc : true
 float body = math.abs(close - open)
 float avgB = ta.sma(body, 20)[1]
 float rng = high - low
@@ -234,7 +255,7 @@ if sesStart or (not na(fair) and low <= fair and high >= fair) or fair != fair[1
 bool blockL = maxLossDir > 0 and lossL >= maxLossDir
 bool blockS = maxLossDir > 0 and lossS >= maxLossDir
 var bool revLock = false
-if sesStart or (use830 and (mn == 510 or mn == 540)) or (inEve and useAsia and mn == 1200) or (useHour and inSes and minute(time, TZ) == 0) or myFair or (manActive and not manActive[1]) or (manActive[1] and not manActive)
+if sesStart or (use830 and (mn == 510 or mn == 540)) or (inEve and useAsia and mn == 1200) or (useHour and inSes and minute(time, TZ) == 0) or myFair or (manActive and not manActive[1]) or (manActive[1] and not manActive) or rcNow
     revLock := false
 if revLock and low <= fair and high >= fair
     revLock := false
@@ -308,7 +329,11 @@ var string tId = ""
 var bool tFrom830 = false
 var bool tCount = true
 var int lastEntryT = na
+var float tBest = na
+var float tDist = na
 var int nAll = 0
+if strategy.position_size != 0 and not na(tBest)
+    tBest := tDir == 1 ? math.max(tBest, high) : math.min(tBest, low)
 if (strategy.position_size != 0 or strategy.opentrades > 0) and not na(slBox)
     box.set_right(slBox, bar_index)
     box.set_right(tpBox, bar_index)
@@ -335,6 +360,14 @@ if strategy.closedtrades > lastClosed
     else
         lossL := 0
         lossS := 0
+    float prog = na(tDist) or tDist <= 0 or na(tBest) ? 1.0 : (tBest - tEntry) * tDir / tDist
+    if rRes <= 0 and prog < rcClose / 100
+        missN += 1
+    else if rRes > 0
+        missN := 0
+    if useRc and missN >= rcAfter
+        rcPending := true
+        missN := 0
     if rRes <= 0 and retryAfterStop
         revLock := false                       // reversion failed (stop hit first) → the same reversion can be traded again
     if tCount
@@ -376,6 +409,8 @@ if tradesOn and srcOK and ((lng and onLong) or (sht and onShort)) and inSes and 
         slBox := not showTrades ? na : box.new(bar_index, math.max(close, stp), bar_index + 1, math.min(close, stp), border_color = color.new(color.red, 40), bgcolor = color.new(color.red, 80), text = boxText ? "SL " + str.tostring(stp, format.mintick) + " (" + how + ")" : "", text_color = color.white, text_size = size.tiny, text_halign = text.align_left)
         tpBox := not showTrades ? na : box.new(bar_index, math.max(close, fair), bar_index + 1, math.min(close, fair), border_color = color.new(color.green, 40), bgcolor = color.new(color.green, 80), text = boxText ? "TP fair " + str.tostring(fair, format.mintick) + " · " + str.tostring(rr, "#.0") + "R" : "", text_color = color.white, text_size = size.tiny, text_halign = text.align_left)
         tEntry := close
+        tBest := close
+        tDist := math.abs(fair - close)
         lastEntryT := time
         nAll += 1
         tRisk := risk
