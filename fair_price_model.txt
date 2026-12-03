@@ -65,6 +65,7 @@ manPrice = input.price(0, "…my fair price", inline = "myfair", confirm = true,
 manFrom  = input.time(0, "…from", inline = "myfair", confirm = true, group = grpM)
 manTo    = input.time(0, "…until (2nd click)", inline = "myfairend", confirm = true, group = grpM)
 fpMins   = input.int(0, "…optional: your time-based fair price lasts this many minutes (0 = stays until you change it / next session)", minval = 0, group = grpM)
+oldFair = input.string("Fade old ones", "Old fair price lines (once replaced)", options = ["Show all", "Fade old ones", "Hide old ones"], group = grpM)
 quickFair = input.string("Off", "Quick fair price reset at", options = ["Off", "10:00", "10:30", "11:00", "12:00", "13:00", "14:00", "15:00"], group = grpM)
 fpTimes  = input.string("", "Your own fair price times (ET, HH:MM, comma-separated, e.g. 10:30, 13:00) → fair = that candle's open", group = grpM)
 useHour  = input.bool(false, "Fair price = every hour's open (resets at :00 each hour)", group = grpM)
@@ -110,6 +111,7 @@ var bool valid = false
 var int nTr = 0
 var int sesBar = na
 var line fairLn = na
+var label fairLbl = na
 var string fairSrc = ""
 if sesStart
     fair := open
@@ -118,7 +120,7 @@ if sesStart
     nTr := 0
     sesBar := bar_index
     fairLn := line.new(bar_index, open, bar_index + 1, open, color = color.new(color.fuchsia, 0), width = 2)
-    label.new(bar_index, open, (mn == 570 ? "9:30" : "6PM") + " FAIR PRICE", style = label.style_label_right, color = color.new(color.fuchsia, 20), textcolor = color.white, size = size.tiny)
+    fairLbl := label.new(bar_index, open, (mn == 570 ? "9:30" : "6PM") + " FAIR PRICE", style = label.style_label_right, color = color.new(color.fuchsia, 20), textcolor = color.white, size = size.tiny)
 if inSes and not na(fairLn)
     line.set_x2(fairLn, bar_index)
 int k = na(sesBar) ? 0 : bar_index - sesBar
@@ -131,7 +133,7 @@ if useHour and inSes and minute(time, TZ) == 0 and not sesStart
     hourBar := bar_index
     valid := not hourValid or valid
     fairLn := line.new(bar_index, open, bar_index + 1, open, color = color.new(color.orange, 0), width = 2)
-    label.new(bar_index, open, str.tostring(hour(time, TZ) > 12 ? hour(time, TZ) - 12 : hour(time, TZ)) + ":00 FAIR", style = label.style_label_right, color = color.new(color.orange, 20), textcolor = color.black, size = size.tiny)
+    fairLbl := label.new(bar_index, open, str.tostring(hour(time, TZ) > 12 ? hour(time, TZ) - 12 : hour(time, TZ)) + ":00 FAIR", style = label.style_label_right, color = color.new(color.orange, 20), textcolor = color.black, size = size.tiny)
 if useHour and hourValid and inSes and not na(hourBar) and bar_index - hourBar == 4
     valid := math.abs(close - fair) <= validPts
 // your own fair price times: at each listed time (inside a session) fair price = that candle's open
@@ -146,13 +148,13 @@ if myFair
     fairSrc := "own"
     valid := true
     fairLn := line.new(bar_index, open, bar_index + 1, open, color = color.new(color.white, 0), width = 2)
-    label.new(bar_index, open, hhmm + " FAIR (yours)", style = label.style_label_right, color = color.new(color.white, 10), textcolor = color.black, size = size.tiny)
+    fairLbl := label.new(bar_index, open, hhmm + " FAIR (yours)", style = label.style_label_right, color = color.new(color.white, 10), textcolor = color.black, size = size.tiny)
 // your fair price window ended → back to the previous fair price
 if not na(myFairEnd) and bar_index >= myFairEnd and inSes and not myFair
     fair := fairBefore
     myFairEnd := na
     fairLn := line.new(bar_index, fair, bar_index + 1, fair, color = color.new(color.fuchsia, 0), width = 2)
-    label.new(bar_index, fair, "back to previous fair", style = label.style_label_right, color = color.new(color.fuchsia, 30), textcolor = color.white, size = size.tiny)
+    fairLbl := label.new(bar_index, fair, "back to previous fair", style = label.style_label_right, color = color.new(color.fuchsia, 30), textcolor = color.white, size = size.tiny)
 if sesStart
     myFairEnd := na
 // 8:30–9:00 AM fair price window
@@ -165,7 +167,7 @@ if use830 and mn == 510
     fairSrc := "830"
     valid := true
     fairLn := line.new(bar_index, open, bar_index + 1, open, color = color.new(color.orange, 0), width = 2)
-    label.new(bar_index, open, "8:30 FAIR", style = label.style_label_right, color = color.new(color.orange, 10), textcolor = color.black, size = size.tiny)
+    fairLbl := label.new(bar_index, open, "8:30 FAIR", style = label.style_label_right, color = color.new(color.orange, 10), textcolor = color.black, size = size.tiny)
 if use830 and mn == 540 and not na(fairPre830)
     fair := fairPre830
     fairSrc := srcPre830
@@ -175,7 +177,7 @@ if inEve and useAsia and mn == 1200
     fairSrc := "8pm"
     valid := true                              // Asia open = fresh fair price
     fairLn := line.new(bar_index, open, bar_index + 1, open, color = color.new(color.yellow, 0), width = 2)
-    label.new(bar_index, open, "8PM ASIA FAIR", style = label.style_label_right, color = color.new(color.yellow, 20), textcolor = color.black, size = size.tiny)
+    fairLbl := label.new(bar_index, open, "8PM ASIA FAIR", style = label.style_label_right, color = color.new(color.yellow, 20), textcolor = color.black, size = size.tiny)
 // fair price moves: price has traded sideways (closes within mvBand) for mvBars minutes, mvDist or more away from the current fair price
 float cMean = ta.sma(close, mvBars)
 float cSpan = ta.highest(close, mvBars) - ta.lowest(close, mvBars)
@@ -184,7 +186,7 @@ if inSes and useMove and k >= mvBars and cSpan <= mvBand and math.abs(cMean - fa
     fairSrc := "new"
     valid := true                              // a new fair price re-validates the session (even after a "ran away" open)
     fairLn := line.new(bar_index - mvBars + 1, cMean, bar_index + 1, cMean, color = color.new(color.aqua, 0), width = 2)     // drawn from where the sideways area began
-    label.new(bar_index - mvBars + 1, cMean, "NEW FAIR", style = label.style_label_right, color = color.new(color.aqua, 20), textcolor = color.black, size = size.tiny)
+    fairLbl := label.new(bar_index - mvBars + 1, cMean, "NEW FAIR", style = label.style_label_right, color = color.new(color.aqua, 20), textcolor = color.black, size = size.tiny)
 if inSes and k == 4
     valid := math.abs(close - fair) <= validPts
     if not valid
@@ -401,3 +403,19 @@ if barstate.islast and manOn and manPrice > 0 and manFrom > 0 and manTo > manFro
     label.delete(manLb)
     manLn := line.new(manFrom, manPrice, manTo, manPrice, xloc = xloc.bar_time, color = color.new(color.yellow, 0), width = 3)
     manLb := label.new(manFrom, manPrice, "MY FAIR " + str.tostring(manPrice, format.mintick), xloc = xloc.bar_time, style = label.style_label_right, color = color.new(color.yellow, 0), textcolor = color.black, size = size.small)
+
+// old fair price lines: fade or hide once a newer fair price replaces them
+var line prevFairLn = na
+var label prevFairLbl = na
+if fairLn != prevFairLn
+    if not na(prevFairLn) and oldFair != "Show all"
+        if oldFair == "Hide old ones"
+            line.delete(prevFairLn)
+            label.delete(prevFairLbl)
+        else
+            line.set_color(prevFairLn, color.new(color.gray, 80))
+            line.set_width(prevFairLn, 1)
+            label.set_color(prevFairLbl, color.new(color.gray, 90))
+            label.set_textcolor(prevFairLbl, color.new(color.gray, 60))
+    prevFairLn := fairLn
+    prevFairLbl := fairLbl
