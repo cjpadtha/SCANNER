@@ -35,12 +35,9 @@ useCandle = input.bool(false, "Instead: stop just beyond the displacement candle
 buf      = input.float(2, "Stop buffer beyond the candle (pts)", minval = 0, group = grpR)
 maxPer   = input.int(10, "Max trades per session", minval = 1, group = grpR)
 skipList = input.text_area("", "Skip these trades (one per line or comma: YYYY-MM-DD HH:MM, chart time ET) — the reversion stays open for the next one", group = grpR)
-useLost  = input.bool(true, "FAIR PRICE LOST: stop trading toward fair price when it's clearly gone (trend)", group = grpR)
-lostMins = input.int(30, "…price hasn't touched fair price for this many minutes", minval = 5, group = grpR)
-lostPts  = input.float(40, "…and is at least this far away (pts)", minval = 5, group = grpR)
 tpFollow = input.bool(true, "Open trade's take-profit moves to the NEW fair price when fair price changes", group = grpR)
 oneRev   = input.bool(true, "Only ONE trade per reversion (next trade only after price touches fair price again)", group = grpR)
-retryAfterStop = input.bool(false, "…but if that trade is STOPPED OUT, allow another trade in the same reversion", group = grpR)
+retryAfterStop = input.bool(true, "…but if that trade is STOPPED OUT, allow another trade in the same reversion", group = grpR)
 grpM = "Fair price moves (Cole)"
 useMove  = input.bool(true, "Fair price moves when price settles at a new level", group = grpM)
 mvBars   = input.int(15, "…after this many minutes of sideways trading", minval = 5, group = grpM)
@@ -157,14 +154,6 @@ float fairModel = fair
 if manActive
     fair := manPrice
     valid := true
-// FAIR PRICE LOST: price hasn't touched fair price for lostMins minutes and is lostPts+ away → it's a trend, no fades
-var int touchBar = na
-if sesStart or na(touchBar) or (low <= fair and high >= fair) or fair != fair[1]
-    touchBar := bar_index
-bool fairLost = useLost and inSes and not na(fair) and bar_index - touchBar >= lostMins and math.abs(close - fair) >= lostPts
-if fairLost and not fairLost[1]
-    label.new(bar_index, close, "FAIR PRICE LOST (trend) — no fades until price returns or a new fair forms", style = close > fair ? label.style_label_down : label.style_label_up, color = color.new(color.gray, 10), textcolor = color.white, size = size.tiny)
-bgcolor(fairLost ? color.new(color.gray, 88) : na, title = "Fair price lost")
 float body = math.abs(close - open)
 float avgB = ta.sma(body, 20)[1]
 float rng = high - low
@@ -218,7 +207,7 @@ f_stop(int dr) =>
 [stS, howS] = f_stop(-1)
 
 // every displacement candle toward fair price: label on the candle + alert at the candle close (even when no trade is taken)
-if showDisp and inSes and tradeOK and not fairLost and k >= 5 and (lng or sht) and not na(fair)
+if showDisp and inSes and tradeOK and k >= 5 and (lng or sht) and not na(fair)
     float dSt = lng ? stL : stS
     float dRisk = na(dSt) ? na : math.abs(close - dSt)
     float dRR = dRisk > 0 ? math.abs(fair - close) / dRisk : na
@@ -281,9 +270,9 @@ if strategy.closedtrades > lastClosed
     lastClosed := strategy.closedtrades
 string barKey = str.format_time(time, "yyyy-MM-dd HH:mm", TZ)
 bool skipThis = str.length(skipList) > 0 and str.contains(skipList, barKey)
-if inSes and tradeOK and not fairLost and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 and (lng or sht) and not (oneRev and revLock) and skipThis
+if inSes and tradeOK and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 and (lng or sht) and not (oneRev and revLock) and skipThis
     label.new(bar_index, lng ? low : high, "SKIPPED (you)", style = lng ? label.style_label_up : label.style_label_down, color = color.new(color.gray, 20), textcolor = color.white, size = size.tiny)
-if inSes and tradeOK and not fairLost and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 and (lng or sht) and not (oneRev and revLock) and not skipThis
+if inSes and tradeOK and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 and (lng or sht) and not (oneRev and revLock) and not skipThis
     int dr = lng ? 1 : -1
     float stp = lng ? stL : stS
     string how = lng ? howL : howS
@@ -335,7 +324,7 @@ if showScore and barstate.islast
     table.cell(sb, 1, 7, "day: +0.05R/trade, + in all 3 periods", text_color = color.gray, text_size = size.tiny)
 
 // ⚡ marks as plotted shapes (no 500-label limit, so every past day keeps its marks)
-bool dispOn = showDisp and dispSize == "Small ⚡ (hover for details)" and inSes and tradeOK and not fairLost and k >= 5 and not na(fair)
+bool dispOn = showDisp and dispSize == "Small ⚡ (hover for details)" and inSes and tradeOK and k >= 5 and not na(fair)
 plotshape(dispOn and lng, "Displacement long", shape.triangleup, location.belowbar, color.new(color.lime, 0), text = "⚡", textcolor = color.lime, size = size.tiny)
 plotshape(dispOn and sht, "Displacement short", shape.triangledown, location.abovebar, color.new(color.red, 0), text = "⚡", textcolor = color.red, size = size.tiny)
 
