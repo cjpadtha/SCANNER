@@ -8,7 +8,7 @@
 // 4-year NQ test (vault: Research/2026-12-01 Liquidity sweep model): sweep fades are NOT positive in all periods for any level type;
 // best were overnight / Asia levels in 2025 only. Use the lines for context; treat the trades as a test, not a proven edge.
 // Chart: NQ1! / MNQ1! 5-minute, regular + extended hours (needs overnight bars for ON / Asia / London). Simulation only.
-strategy("Liquidity Sweep Model", "LIQ SWEEP", overlay = true, initial_capital = 50000, max_lines_count = 300, max_labels_count = 300,
+strategy("Liquidity Sweep Model", "LIQ SWEEP", overlay = true, max_bars_back = 5000, initial_capital = 50000, max_lines_count = 300, max_labels_count = 300,
      commission_type = strategy.commission.cash_per_contract, commission_value = 1, process_orders_on_close = true)
 
 // ── inputs
@@ -101,12 +101,13 @@ int dTrend = na(dE) ? 0 : dC > dE ? 1 : -1
 var array<line> lns = array.new<line>()
 var array<label> lbs = array.new<label>()
 var int sesBar = na
+var int sesT = na
 if rthStart
     sesBar := bar_index
+    sesT := time
 f_line(float y, string txt, color col, bool on) =>
     if on and not na(y) and not na(sesBar)
-        int x1 = math.max(sesBar, bar_index - 4900)
-        array.push(lns, line.new(x1, y, bar_index + 5, y, color = col, width = 1, style = line.style_solid))
+        array.push(lns, line.new(sesT, y, time + 5 * timeframe.in_seconds() * 1000, y, xloc = xloc.bar_time, color = col, width = 1, style = line.style_solid))
         array.push(lbs, label.new(bar_index + 5, y, txt, style = label.style_label_left, color = color.new(color.black, 100), textcolor = col, size = size.tiny))
 if barstate.islast
     for l in lns

@@ -1,0 +1,120 @@
+//@version=6
+// Fair Price Reversion model (Cole, 2026-12-03) — separate from ★ MAIN.
+// Two sessions (New York time):  DAY 09:30-16:00 → fair price = the 09:30 open;  EVENING 18:00-21:30 → fair price = the 18:00 open.
+// Fair price is valid only if price hasn't run away by the 5th minute (close of minute 5 within "Valid if within" pts).
+// Entry: a DISPLACEMENT candle moving back TOWARD fair price from beyond it (body ≥ K × the average of the last 20 bodies, closing in its
+// outer 25%). Enter at its close; stop just beyond the candle; take-profit = fair price, ONLY if it is ≥ the minimum R (TP > SL, Cole's rule).
+// Max trades per session, one at a time; flat at the session end. Size: risk $ ÷ (stop pts × point value).
+// Fair price MOVES (Cole): after 15 min of sideways trading ≥ 30 pts away it becomes the new fair price; 20:00 (Asia open) resets it.
+// 4-year NQ test (vault: Research/2026-12-03 Fair price reversion model): DAY with moving fair price +0.20 / +0.09 / −0.04R per trade
+// (2023-24 / 2025 / 2026); fixed 9:30 fair price lost in 2025-26; EVENING ≈ break-even. Not a proven edge — judge it with the scoreboard + your log.
+// Chart: NQ1! / MNQ1! (or Vest NDX perp) 1-minute, extended hours ON. Simulation only.
+strategy("Fair Price Reversion", "FAIR PRICE", overlay = true, max_bars_back = 5000, initial_capital = 50000, max_labels_count = 300, max_lines_count = 200,
+     commission_type = strategy.commission.cash_per_contract, commission_value = 1, process_orders_on_close = true)
+
+grpS = "Sessions"
+useDay = input.bool(true, "Day session 09:30-16:00 (fair price = 09:30 open)", group = grpS)
+useEve = input.bool(true, "Evening session 18:00-21:30 (fair price = 18:00 open)", group = grpS)
+grpR = "Rules"
+validPts = input.float(40, "Valid if minute-5 close within (pts) of the open", minval = 1, group = grpR)
+kBody    = input.float(3.0, "Displacement: body ≥ K × average body (last 20)", minval = 1, step = 0.5, group = grpR)
+minAway  = input.float(3, "Price at least this far from fair price (pts)", minval = 0, group = grpR)
+minR     = input.float(2.0, "Take-profit must be ≥ this many R", minval = 1.1, step = 0.1, group = grpR)
+buf      = input.float(2, "Stop buffer beyond the candle (pts)", minval = 0, group = grpR)
+maxPer   = input.int(2, "Max trades per session", minval = 1, group = grpR)
+grpM = "Fair price moves (Cole)"
+useMove  = input.bool(true, "Fair price moves when price settles at a new level", group = grpM)
+mvBars   = input.int(15, "…after this many minutes of sideways trading", minval = 5, group = grpM)
+mvBand   = input.float(15, "…with all closes within (pts)", minval = 1, group = grpM)
+mvDist   = input.float(30, "…at least this far from the current fair price (pts)", minval = 5, group = grpM)
+useAsia  = input.bool(true, "Reset fair price at 20:00 (Asia open)", group = grpM)
+grpZ = "Size"
+riskUsd  = input.float(250, "Risk per trade ($) — use 1–2 on the $10 Vest account", minval = 1, group = grpZ)
+maxQty   = input.float(50, "Max size", minval = 0.001, group = grpZ)
+showScore = input.bool(true, "Scoreboard", group = grpZ)
+
+string TZ = "America/New_York"
+int mn = hour(time, TZ) * 60 + minute(time, TZ)
+bool inDay = useDay and mn >= 570 and mn < 960
+bool inEve = useEve and mn >= 1080 and mn < 1290 and dayofweek(time, TZ) != dayofweek.friday
+bool inSes = inDay or inEve
+bool sesStart = (useDay and mn == 570) or (useEve and mn == 1080 and dayofweek(time, TZ) != dayofweek.friday)
+
+var float fair = na
+var bool valid = false
+var int nTr = 0
+var int sesBar = na
+var line fairLn = na
+if sesStart
+    fair := open
+    valid := false
+    nTr := 0
+    sesBar := bar_index
+    fairLn := line.new(bar_index, open, bar_index + 1, open, color = color.new(color.fuchsia, 0), width = 2)
+    label.new(bar_index, open, (mn == 570 ? "9:30" : "6PM") + " FAIR PRICE", style = label.style_label_right, color = color.new(color.fuchsia, 20), textcolor = color.white, size = size.tiny)
+if inSes and not na(fairLn)
+    line.set_x2(fairLn, bar_index)
+int k = na(sesBar) ? 0 : bar_index - sesBar
+// Asia open (20:00) resets fair price in the evening session
+if inEve and useAsia and mn == 1200
+    fair := open
+    fairLn := line.new(bar_index, open, bar_index + 1, open, color = color.new(color.yellow, 0), width = 2)
+    label.new(bar_index, open, "8PM ASIA FAIR", style = label.style_label_right, color = color.new(color.yellow, 20), textcolor = color.black, size = size.tiny)
+// fair price moves: price has traded sideways (closes within mvBand) for mvBars minutes, mvDist or more away from the current fair price
+float cMean = ta.sma(close, mvBars)
+float cSpan = ta.highest(close, mvBars) - ta.lowest(close, mvBars)
+if inSes and useMove and k >= mvBars and cSpan <= mvBand and math.abs(cMean - fair) >= mvDist
+    fair := cMean
+    fairLn := line.new(bar_index, cMean, bar_index + 1, cMean, color = color.new(color.aqua, 0), width = 2)
+    label.new(bar_index, cMean, "NEW FAIR", style = label.style_label_right, color = color.new(color.aqua, 20), textcolor = color.black, size = size.tiny)
+if inSes and k == 4
+    valid := math.abs(close - fair) <= validPts
+    if not valid
+        label.new(bar_index, high, "ran away → no fair-price trades", style = label.style_label_down, color = color.new(color.gray, 30), textcolor = color.white, size = size.tiny)
+
+float body = math.abs(close - open)
+float avgB = ta.sma(body, 20)[1]
+float rng = high - low
+bool big = rng > 0 and body >= kBody * avgB
+bool lng = big and close > open and close < fair - minAway and (close - low) / rng >= 0.75
+bool sht = big and close < open and close > fair + minAway and (high - close) / rng >= 0.75
+if inSes and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 and (lng or sht)
+    int dr = lng ? 1 : -1
+    float stp = lng ? low - buf : high + buf
+    float risk = math.abs(close - stp)
+    float rr = math.abs(fair - close) / risk
+    if rr >= minR
+        float qty = math.min(maxQty, riskUsd / (risk * syminfo.pointvalue))
+        qty := syminfo.type == "futures" ? math.max(1, math.floor(qty)) : math.round(qty, 4)
+        string id = dr == 1 ? "L" : "S"
+        strategy.entry(id, dr == 1 ? strategy.long : strategy.short, qty = qty, comment = "")
+        strategy.exit(id + "X", id, stop = stp, limit = fair)
+        nTr += 1
+        label.new(bar_index, dr == 1 ? low : high, (dr == 1 ? "BUY" : "SELL") + " → fair " + str.tostring(rr, "#.0") + "R",
+             style = dr == 1 ? label.style_label_up : label.style_label_down, color = dr == 1 ? color.new(color.teal, 10) : color.new(color.red, 10), textcolor = color.white, size = size.tiny,
+             tooltip = "Displacement toward fair price\nEntry " + str.tostring(close, format.mintick) + "\nStop " + str.tostring(stp, format.mintick) + "\nTarget (fair) " + str.tostring(fair, format.mintick) + "\nSize " + str.tostring(qty))
+        box.new(bar_index, math.max(close, stp), bar_index + 15, math.min(close, stp), border_color = color.new(color.red, 60), bgcolor = color.new(color.red, 85))
+        box.new(bar_index, math.max(close, fair), bar_index + 15, math.min(close, fair), border_color = color.new(color.green, 60), bgcolor = color.new(color.green, 85))
+        alert("Fair price " + (dr == 1 ? "LONG" : "SHORT") + " @ " + str.tostring(close, format.mintick) + " stop " + str.tostring(stp, format.mintick) + " target " + str.tostring(fair, format.mintick) + " (" + str.tostring(rr, "#.0") + "R)", alert.freq_once_per_bar_close)
+if strategy.position_size != 0 and not inSes
+    strategy.close_all(comment = "session end")
+
+var table sb = table.new(position.bottom_right, 2, 6, bgcolor = color.new(color.black, 15), border_width = 1)
+if showScore and barstate.islast
+    int n = strategy.closedtrades
+    int w = strategy.wintrades
+    int l = strategy.losstrades
+    float avgW = w > 0 ? strategy.grossprofit / w : na
+    float avgL = l > 0 ? strategy.grossloss / l : na
+    table.cell(sb, 0, 0, "Fair Price scoreboard (this chart)", text_color = color.fuchsia, text_size = size.small)
+    table.cell(sb, 1, 0, "", text_size = size.small)
+    table.cell(sb, 0, 1, "Trades", text_color = color.white, text_size = size.small)
+    table.cell(sb, 1, 1, str.tostring(n), text_color = color.white, text_size = size.small)
+    table.cell(sb, 0, 2, "Won", text_color = color.white, text_size = size.small)
+    table.cell(sb, 1, 2, n > 0 ? str.tostring(100.0 * w / n, "#") + "% (" + str.tostring(w) + "/" + str.tostring(n) + ")" : "—", text_color = color.white, text_size = size.small)
+    table.cell(sb, 0, 3, "Avg win / avg loss", text_color = color.white, text_size = size.small)
+    table.cell(sb, 1, 3, na(avgW) or na(avgL) ? "—" : "$" + str.tostring(avgW, "#.##") + " / $" + str.tostring(avgL, "#.##") + " (" + str.tostring(avgW / avgL, "#.0") + ":1)", text_color = color.white, text_size = size.small)
+    table.cell(sb, 0, 4, "Net P/L", text_color = color.white, text_size = size.small)
+    table.cell(sb, 1, 4, "$" + str.tostring(strategy.netprofit, "#.##"), text_color = strategy.netprofit >= 0 ? color.lime : color.red, text_size = size.small)
+    table.cell(sb, 0, 5, "4-yr test", text_color = color.gray, text_size = size.tiny)
+    table.cell(sb, 1, 5, "Day: +0.20/+0.09/−0.04R · Evening ≈ 0", text_color = color.gray, text_size = size.tiny)
