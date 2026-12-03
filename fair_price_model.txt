@@ -29,7 +29,7 @@ pivLen   = input.int(3, "…pivot strength (candles each side)", minval = 1, gro
 use11    = input.bool(true, "3) If still too far: 1:1 stop (same distance as the target)", group = grpX)
 useCandle = input.bool(false, "Instead: stop just beyond the displacement candle", group = grpX)
 buf      = input.float(2, "Stop buffer beyond the candle (pts)", minval = 0, group = grpR)
-maxPer   = input.int(2, "Max trades per session", minval = 1, group = grpR)
+maxPer   = input.int(10, "Max trades per session", minval = 1, group = grpR)
 grpM = "Fair price moves (Cole)"
 useMove  = input.bool(true, "Fair price moves when price settles at a new level", group = grpM)
 mvBars   = input.int(15, "…after this many minutes of sideways trading", minval = 5, group = grpM)
@@ -42,7 +42,8 @@ grpZ = "Size"
 riskUsd  = input.float(250, "Risk per trade ($) — use 1–2 on the $10 Vest account", minval = 1, group = grpZ)
 maxQty   = input.float(50, "Max size", minval = 0.001, group = grpZ)
 showScore = input.bool(true, "Scoreboard", group = grpZ)
-showDisp  = input.bool(true, "Mark EVERY displacement candle toward fair price (pop-up label + alert)", group = grpZ)
+showDisp  = input.bool(true, "Mark EVERY displacement candle toward fair price (alert on each)", group = grpZ)
+dispSize  = input.string("Small ⚡ (hover for details)", "Displacement marks", options = ["Small ⚡ (hover for details)", "Big labels", "Off (alerts only)"], group = grpZ)
 
 string TZ = "America/New_York"
 int mn = hour(time, TZ) * 60 + minute(time, TZ)
@@ -145,8 +146,13 @@ if showDisp and inSes and k >= 5 and (lng or sht) and not na(fair)
     float dRisk = na(dSt) ? na : math.abs(close - dSt)
     float dRR = dRisk > 0 ? math.abs(fair - close) / dRisk : na
     string why2 = not valid ? " (fair price not valid)" : strategy.position_size != 0 ? " (already in a trade)" : nTr >= maxPer ? " (max trades reached)" : (na(dSt) ? " (no stop fits: all stop options off or too far)" : "")
-    label.new(bar_index, lng ? low : high, "⚡ DISPLACEMENT " + (lng ? "LONG" : "SHORT") + "\n→ fair " + str.tostring(fair, format.mintick) + " · " + str.tostring(dRR, "#.0") + "R" + why2,
-         style = lng ? label.style_label_up : label.style_label_down, color = lng ? color.new(color.lime, 0) : color.new(color.red, 0), textcolor = color.black, size = size.normal)
+    string dTxt = "DISPLACEMENT " + (lng ? "LONG" : "SHORT") + " → fair " + str.tostring(fair, format.mintick) + " · " + str.tostring(dRR, "#.0") + "R" + why2
+    if dispSize == "Big labels"
+        label.new(bar_index, lng ? low : high, "⚡ " + dTxt, style = lng ? label.style_label_up : label.style_label_down,
+             color = lng ? color.new(color.lime, 0) : color.new(color.red, 0), textcolor = color.black, size = size.small)
+    else if dispSize != "Off (alerts only)"
+        label.new(bar_index, lng ? low : high, "⚡", style = lng ? label.style_label_up : label.style_label_down,
+             color = color.new(color.black, 100), textcolor = lng ? color.lime : color.red, size = size.small, tooltip = dTxt)
     alert("⚡ DISPLACEMENT " + (lng ? "LONG" : "SHORT") + " " + syminfo.ticker + " @ " + str.tostring(close, format.mintick) + " → fair price " + str.tostring(fair, format.mintick) + " (" + str.tostring(dRR, "#.0") + "R)" + why2, alert.freq_once_per_bar_close)
 // open-trade tracking (for the boxes and the result labels)
 var box slBox = na
