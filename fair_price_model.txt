@@ -23,7 +23,8 @@ lookback  = input.string("Past month", "Show / calculate the last", options = ["
 maxPer    = input.int(10, "Max trades per session", minval = 1, group = g1)
 riskUsd   = input.float(250, "Risk per trade ($)", minval = 1, group = g1, tooltip = "Use 1–2 on the $10 Vest account")
 maxQty    = input.float(50, "Max size (contracts)", minval = 0.001, group = g1)
-skipList  = input.text_area("", "Skip these trades (YYYY-MM-DD HH:MM, one per line)", group = g1, tooltip = "Chart time (New York). The reversion stays open for the next signal.")
+exclList  = input.string("", "Don't count these trades (numbers, e.g. 12/3#2, 12/3#5)", group = g1, tooltip = "Every trade tag starts with its number, like 12/3 #2 (date + trade of that day). Type the ones you would never take. The model still takes them, so nothing else on the chart changes, but they turn grey and are left out of the scoreboard. The scoreboard then shows YOUR real win rate and R:R.")
+skipList  = input.text_area("", "Skip these trades (YYYY-MM-DD HH:MM, one per line)", group = g1, tooltip = "Different from the line above: the model really does NOT take these, and the reversion stays open for the next signal (so later trades can change). Chart time (New York).")
 
 g2 = "② Trade toward which fair prices"
 on259   = input.bool(true, "2:59 AM", inline = "s0", group = g2)
@@ -344,6 +345,11 @@ var float tTarget = na
 var string tId = ""
 var bool tFrom830 = false
 var bool tExt = false
+var bool tExcl = false
+var int exN = 0
+var float exSumR = 0.0
+var int dayN = 0
+var string lastDay = ""
 var int extN = 0
 var int extW = 0
 var float extSumR = 0.0
@@ -394,7 +400,10 @@ if strategy.closedtrades > lastClosed
         missN := 0
     if rRes <= 0 and retryAfterStop
         revLock := false                       // reversion failed (stop hit first) → the same reversion can be traded again
-    if tCount and tExt
+    if tExcl
+        exN += 1
+        exSumR += rRes
+    else if tCount and tExt
         extN += 1
         extSumR += rRes
         if rRes > 0
@@ -409,8 +418,8 @@ if strategy.closedtrades > lastClosed
             nL += 1
             sumLossR += rRes
     if showRes
-        label.new(bar_index, rRes > 0 ? high : low, (rRes > 0 ? "✅ WIN " : "❌ LOSS ") + (rRes >= 0 ? "+" : "") + str.tostring(rRes, "#.0") + "R",
-             style = rRes > 0 ? label.style_label_down : label.style_label_up, color = rRes > 0 ? color.new(color.green, 0) : color.new(color.red, 0), textcolor = color.white, size = size.small)
+        label.new(bar_index, rRes > 0 ? high : low, (tExcl ? "not counted " : "") + (rRes > 0 ? "✅ WIN " : "❌ LOSS ") + (rRes >= 0 ? "+" : "") + str.tostring(rRes, "#.0") + "R",
+             style = rRes > 0 ? label.style_label_down : label.style_label_up, color = tExcl ? color.new(color.gray, 50) : rRes > 0 ? color.new(color.green, 0) : color.new(color.red, 0), textcolor = color.white, size = size.small)
     lastClosed := strategy.closedtrades
 bool skipThis = false
 if str.length(skipList) > 0 and (lng or sht) and inSes
@@ -435,13 +444,20 @@ if tradesOn and srcOK and ((lng and onLong) or (sht and onShort)) and inSes and 
         strategy.entry(id, dr == 1 ? strategy.long : strategy.short, qty = qty, comment = "")
         strategy.exit(id + "X", id, stop = stp, limit = fair)
         nTr += 1
+        string dKey = str.format_time(time, "M/d", TZ)
+        if dKey != lastDay
+            lastDay := dKey
+            dayN := 0
+        dayN += 1
+        string tNum = dKey + "#" + str.tostring(dayN)
+        bool isExcl = str.length(exclList) > 0 and str.contains("," + str.replace_all(str.replace_all(exclList, " ", ""), ";", ",") + ",", "," + tNum + ",")
         revLock := true
         if showTrades
-            label.new(bar_index, dr == 1 ? low : high, (isExt ? "⚠ EXTENDED " : "") + (dr == 1 ? "BUY" : "SELL") + " → fair " + str.tostring(rr, "#.0") + "R",
-                 style = dr == 1 ? label.style_label_up : label.style_label_down, color = isExt ? color.new(color.purple, 10) : dr == 1 ? color.new(color.teal, 10) : color.new(color.red, 10), textcolor = color.white, size = size.small,
+            label.new(bar_index, dr == 1 ? low : high, dKey + " #" + str.tostring(dayN) + "  " + (isExcl ? "(not counted) " : "") + (isExt ? "⚠ EXTENDED " : "") + (dr == 1 ? "BUY" : "SELL") + " → fair " + str.tostring(rr, "#.0") + "R",
+                 style = dr == 1 ? label.style_label_up : label.style_label_down, color = isExcl ? color.new(color.gray, 40) : isExt ? color.new(color.purple, 10) : dr == 1 ? color.new(color.teal, 10) : color.new(color.red, 10), textcolor = color.white, size = size.small,
                  tooltip = "Displacement toward fair price\nEntry " + str.tostring(close, format.mintick) + "\nStop " + str.tostring(stp, format.mintick) + " (" + how + ")\nTarget (fair) " + str.tostring(fair, format.mintick) + "\nSize " + str.tostring(qty))
-        slBox := not showTrades ? na : box.new(bar_index, math.max(close, stp), bar_index + 1, math.min(close, stp), border_color = color.new(color.red, 40), bgcolor = color.new(color.red, 80), text = boxText ? "SL " + str.tostring(stp, format.mintick) + " (" + how + ")" : "", text_color = color.white, text_size = size.tiny, text_halign = text.align_left)
-        tpBox := not showTrades ? na : box.new(bar_index, math.max(close, fair), bar_index + 1, math.min(close, fair), border_color = isExt ? color.new(color.purple, 30) : color.new(color.green, 40), bgcolor = isExt ? color.new(color.purple, 85) : color.new(color.green, 80), text = boxText ? "TP fair " + str.tostring(fair, format.mintick) + " · " + str.tostring(rr, "#.0") + "R" : "", text_color = color.white, text_size = size.tiny, text_halign = text.align_left)
+        slBox := not showTrades ? na : box.new(bar_index, math.max(close, stp), bar_index + 1, math.min(close, stp), border_color = isExcl ? color.new(color.gray, 60) : color.new(color.red, 40), bgcolor = isExcl ? color.new(color.gray, 92) : color.new(color.red, 80), text = boxText ? "SL " + str.tostring(stp, format.mintick) + " (" + how + ")" : "", text_color = color.white, text_size = size.tiny, text_halign = text.align_left)
+        tpBox := not showTrades ? na : box.new(bar_index, math.max(close, fair), bar_index + 1, math.min(close, fair), border_color = isExcl ? color.new(color.gray, 60) : isExt ? color.new(color.purple, 30) : color.new(color.green, 40), bgcolor = isExcl ? color.new(color.gray, 92) : isExt ? color.new(color.purple, 85) : color.new(color.green, 80), text = boxText ? "TP fair " + str.tostring(fair, format.mintick) + " · " + str.tostring(rr, "#.0") + "R" : "", text_color = color.white, text_size = size.tiny, text_halign = text.align_left)
         tEntry := close
         tBest := close
         tDist := math.abs(fair - close)
@@ -455,12 +471,13 @@ if tradesOn and srcOK and ((lng and onLong) or (sht and onShort)) and inSes and 
         tId := id
         tFrom830 := in830
         tExt := isExt
+        tExcl := isExcl
         tCount := time >= scFrom and time <= scTo and (scHours == "0000-0000" or not na(time(timeframe.period, scHours, TZ)))
         alert("Fair price " + (dr == 1 ? "LONG" : "SHORT") + " @ " + str.tostring(close, format.mintick) + " stop " + str.tostring(stp, format.mintick) + " target " + str.tostring(fair, format.mintick) + " (" + str.tostring(rr, "#.0") + "R)", alert.freq_once_per_bar_close)
 if strategy.position_size != 0 and (not inSes or sesStart or (use830 and mn == 540 and tFrom830))
     strategy.close_all(comment = "session end")
 
-var table sb = table.new(scorePos == "Bottom left" ? position.bottom_left : scorePos == "Top left" ? position.top_left : scorePos == "Bottom right" ? position.bottom_right : scorePos == "Top right" ? position.top_right : position.middle_right, 2, 11, bgcolor = color.new(color.black, 15), border_width = 1)
+var table sb = table.new(scorePos == "Bottom left" ? position.bottom_left : scorePos == "Top left" ? position.top_left : scorePos == "Bottom right" ? position.bottom_right : scorePos == "Top right" ? position.top_right : position.middle_right, 2, 12, bgcolor = color.new(color.black, 15), border_width = 1)
 if showScore and barstate.islast
     int n = nW + nL
     table.cell(sb, 0, 0, "Fair Price scoreboard " + str.format_time(scFrom, "MMM d", TZ) + (scTo < timenow ? " – " + str.format_time(scTo, "MMM d", TZ) : " →") + (scHours == "0000-0000" ? "" : " · " + scHours), text_color = color.fuchsia, text_size = size.small)
@@ -479,6 +496,8 @@ if showScore and barstate.islast
     table.cell(sb, 1, 6, (sumR >= 0 ? "+" : "") + str.tostring(sumR, "#.0") + "R", text_color = sumR >= 0 ? color.lime : color.red, text_size = size.small)
     table.cell(sb, 0, 8, "Trades on chart", text_color = color.white, text_size = size.small)
     table.cell(sb, 1, 8, str.tostring(nAll) + " since " + str.format_time(lookFrom, "MMM d", TZ), text_color = color.white, text_size = size.small)
+    table.cell(sb, 0, 11, "Not counted (your exclusions)", text_color = color.gray, text_size = size.small)
+    table.cell(sb, 1, 11, exN > 0 ? str.tostring(exN) + " trades · " + (exSumR >= 0 ? "+" : "") + str.tostring(exSumR, "#.0") + "R left out" : "none", text_color = color.gray, text_size = size.small)
     table.cell(sb, 0, 10, "⚠ Extended-target trades (not in the stats above)", text_color = color.purple, text_size = size.small)
     table.cell(sb, 1, 10, extMode == "Treat as normal" ? "off" : extMode == "Don't take (mark only)" ? "not taken" : extN > 0 ? str.tostring(extN) + " · won " + str.tostring(100.0 * extW / extN, "#") + "% · avg " + str.tostring(extSumR / extN, "#.00") + "R" : "none", text_color = color.purple, text_size = size.small)
     table.cell(sb, 0, 9, "Last trade", text_color = color.white, text_size = size.small)
