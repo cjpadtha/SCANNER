@@ -178,10 +178,13 @@ var float sumPlanRR = 0.0
 var int nW = 0
 var int nL = 0
 var int lastClosed = 0
-if strategy.position_size != 0 and not na(slBox)
+if (strategy.position_size != 0 or strategy.opentrades > 0) and not na(slBox)
     box.set_right(slBox, bar_index)
     box.set_right(tpBox, bar_index)
 if strategy.closedtrades > lastClosed
+    if not na(slBox)
+        box.set_right(slBox, bar_index)        // boxes end exactly on the candle where the trade hit fair price (or the stop)
+        box.set_right(tpBox, bar_index)
     int t = strategy.closedtrades - 1
     float px = strategy.closedtrades.exit_price(t)
     float rRes = na(tRisk) or tRisk == 0 ? 0.0 : (px - tEntry) * tDir / tRisk
