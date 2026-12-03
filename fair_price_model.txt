@@ -43,7 +43,11 @@ mvBars   = input.int(15, "…after this many minutes of sideways trading", minva
 mvBand   = input.float(15, "…with all closes within (pts)", minval = 1, group = grpM)
 mvDist   = input.float(30, "…at least this far from the current fair price (pts)", minval = 5, group = grpM)
 useAsia  = input.bool(true, "Reset fair price at 20:00 (Asia open)", group = grpM)
-fpMins   = input.int(60, "…your fair price lasts this many minutes, then goes back to the previous fair price (0 = until the next reset)", minval = 0, group = grpM)
+manOn    = input.bool(false, "MANUAL fair price: use my own level", group = grpM)
+manPrice = input.price(0, "…my fair price level (type it, or drag the line on the chart)", group = grpM)
+manFrom  = input.time(timestamp("2026-12-01T09:30:00-05:00"), "…from", group = grpM)
+manTo    = input.time(timestamp("2030-12-31T00:00:00-05:00"), "…until", group = grpM)
+fpMins   = input.int(0, "…optional: your time-based fair price lasts this many minutes (0 = stays until you change it / next session)", minval = 0, group = grpM)
 fpTimes  = input.string("", "Your own fair price times (ET, HH:MM, comma-separated, e.g. 10:30, 13:00) → fair = that candle's open", group = grpM)
 useHour  = input.bool(false, "Fair price = every hour's open (resets at :00 each hour)", group = grpM)
 hourValid = input.bool(true, "…hourly fair price needs the 5th minute within the valid distance too", group = grpM)
@@ -112,6 +116,13 @@ if not na(myFairEnd) and bar_index >= myFairEnd and inSes and not myFair
     label.new(bar_index, fair, "back to previous fair", style = label.style_label_right, color = color.new(color.fuchsia, 30), textcolor = color.white, size = size.tiny)
 if sesStart
     myFairEnd := na
+// MANUAL fair price (your choice): overrides the model's fair price inside your from/until window
+bool manActive = manOn and manPrice > 0 and time >= manFrom and time <= manTo
+if manActive and fair != manPrice
+    fair := manPrice
+    valid := true
+    fairLn := line.new(bar_index, manPrice, bar_index + 1, manPrice, color = color.new(color.yellow, 0), width = 3)
+    label.new(bar_index, manPrice, "MY FAIR " + str.tostring(manPrice, format.mintick), style = label.style_label_right, color = color.new(color.yellow, 0), textcolor = color.black, size = size.small)
 if inEve and useAsia and mn == 1200
     fair := open
     fairLn := line.new(bar_index, open, bar_index + 1, open, color = color.new(color.yellow, 0), width = 2)
@@ -138,7 +149,7 @@ bool lng = close > open and close < fair - minAway and (cole ? (bigger and close
 bool sht = close < open and close > fair + minAway and (cole ? (bigger and close < low[1]) : (big and (high - close) / rng >= 0.75))
 // one trade per reversion: locked after an entry until price trades back through fair price (or fair price resets)
 var bool revLock = false
-if sesStart or (inEve and useAsia and mn == 1200) or (useHour and inSes and minute(time, TZ) == 0) or myFair
+if sesStart or (inEve and useAsia and mn == 1200) or (useHour and inSes and minute(time, TZ) == 0) or myFair or (manActive and not manActive[1])
     revLock := false
 if revLock and low <= fair and high >= fair
     revLock := false
