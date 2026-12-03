@@ -14,6 +14,16 @@ strategy("Fair Price Reversion", "FAIR PRICE", overlay = true, max_bars_back = 5
      margin_long = 5, margin_short = 5, max_boxes_count = 500)
 
 tradesOn = input.bool(true, "TRADES ON (untick = show fair price + ⚡ only, no trades)")
+grpT = "Turn trade types on/off"
+onLong  = input.bool(true, "Longs", inline = "dir", group = grpT)
+onShort = input.bool(true, "Shorts", inline = "dir", group = grpT)
+on930   = input.bool(true, "toward 9:30 fair", inline = "src1", group = grpT)
+on6pm   = input.bool(true, "toward 6 PM fair", inline = "src1", group = grpT)
+on8pm   = input.bool(true, "toward 8 PM Asia fair", inline = "src1", group = grpT)
+onNew   = input.bool(true, "toward NEW FAIR", inline = "src2", group = grpT)
+onHour  = input.bool(true, "toward hourly fair", inline = "src2", group = grpT)
+onOwn   = input.bool(true, "toward your own times", inline = "src2", group = grpT)
+onMan   = input.bool(true, "toward MY FAIR (manual)", inline = "src3", group = grpT)
 grpS = "Sessions"
 hoursMode = input.string("Regular + evening (9:30 AM–4 PM, 6–9:30 PM)", "Trade during", options = ["Regular hours only (9:30 AM–4 PM)", "Regular + evening (9:30 AM–4 PM, 6–9:30 PM)", "Evening only (6–9:30 PM)", "Overnight only (6 PM–9:30 AM)", "All hours (regular + overnight)", "Custom hours (below)"], group = grpS)
 customSess = input.session("1800-0930", "Custom hours (ET)", group = grpS)
@@ -91,8 +101,10 @@ var bool valid = false
 var int nTr = 0
 var int sesBar = na
 var line fairLn = na
+var string fairSrc = ""
 if sesStart
     fair := open
+    fairSrc := mn == 570 ? "930" : "6pm"
     valid := false
     nTr := 0
     sesBar := bar_index
@@ -106,6 +118,7 @@ int k = na(sesBar) ? 0 : bar_index - sesBar
 var int hourBar = na
 if useHour and inSes and minute(time, TZ) == 0 and not sesStart
     fair := open
+    fairSrc := "hour"
     hourBar := bar_index
     valid := not hourValid or valid
     fairLn := line.new(bar_index, open, bar_index + 1, open, color = color.new(color.orange, 0), width = 2)
@@ -121,6 +134,7 @@ if myFair
     fairBefore := na(myFairEnd) ? fair : fairBefore     // remember the fair price to return to
     myFairEnd := fpMins > 0 ? bar_index + fpMins : na
     fair := open
+    fairSrc := "own"
     valid := true
     fairLn := line.new(bar_index, open, bar_index + 1, open, color = color.new(color.white, 0), width = 2)
     label.new(bar_index, open, hhmm + " FAIR (yours)", style = label.style_label_right, color = color.new(color.white, 10), textcolor = color.black, size = size.tiny)
@@ -134,6 +148,7 @@ if sesStart
     myFairEnd := na
 if inEve and useAsia and mn == 1200
     fair := open
+    fairSrc := "8pm"
     valid := true                              // Asia open = fresh fair price
     fairLn := line.new(bar_index, open, bar_index + 1, open, color = color.new(color.yellow, 0), width = 2)
     label.new(bar_index, open, "8PM ASIA FAIR", style = label.style_label_right, color = color.new(color.yellow, 20), textcolor = color.black, size = size.tiny)
@@ -142,6 +157,7 @@ float cMean = ta.sma(close, mvBars)
 float cSpan = ta.highest(close, mvBars) - ta.lowest(close, mvBars)
 if inSes and useMove and k >= mvBars and cSpan <= mvBand and math.abs(cMean - fair) >= mvDist
     fair := cMean
+    fairSrc := "new"
     valid := true                              // a new fair price re-validates the session (even after a "ran away" open)
     fairLn := line.new(bar_index - mvBars + 1, cMean, bar_index + 1, cMean, color = color.new(color.aqua, 0), width = 2)     // drawn from where the sideways area began
     label.new(bar_index - mvBars + 1, cMean, "NEW FAIR", style = label.style_label_right, color = color.new(color.aqua, 20), textcolor = color.black, size = size.tiny)
@@ -156,6 +172,8 @@ float fairModel = fair
 if manActive
     fair := manPrice
     valid := true
+string srcNow = manActive ? "man" : fairSrc
+bool srcOK = srcNow == "930" ? on930 : srcNow == "6pm" ? on6pm : srcNow == "8pm" ? on8pm : srcNow == "new" ? onNew : srcNow == "hour" ? onHour : srcNow == "own" ? onOwn : srcNow == "man" ? onMan : true
 float body = math.abs(close - open)
 float avgB = ta.sma(body, 20)[1]
 float rng = high - low
@@ -288,9 +306,9 @@ if strategy.closedtrades > lastClosed
     lastClosed := strategy.closedtrades
 string barKey = str.format_time(time, "yyyy-MM-dd HH:mm", TZ)
 bool skipThis = str.length(skipList) > 0 and str.contains(skipList, barKey)
-if tradesOn and inSes and tradeOK and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 and (lng or sht) and not (oneRev and revLock) and not (lng and blockL) and not (sht and blockS) and skipThis
+if tradesOn and srcOK and ((lng and onLong) or (sht and onShort)) and inSes and tradeOK and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 and (lng or sht) and not (oneRev and revLock) and not (lng and blockL) and not (sht and blockS) and skipThis
     label.new(bar_index, lng ? low : high, "SKIPPED (you)", style = lng ? label.style_label_up : label.style_label_down, color = color.new(color.gray, 20), textcolor = color.white, size = size.tiny)
-if tradesOn and inSes and tradeOK and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 and (lng or sht) and not (oneRev and revLock) and not (lng and blockL) and not (sht and blockS) and not skipThis
+if tradesOn and srcOK and ((lng and onLong) or (sht and onShort)) and inSes and tradeOK and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 and (lng or sht) and not (oneRev and revLock) and not (lng and blockL) and not (sht and blockS) and not skipThis
     int dr = lng ? 1 : -1
     float stp = lng ? stL : stS
     string how = lng ? howL : howS
