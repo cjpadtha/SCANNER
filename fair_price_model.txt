@@ -13,80 +13,95 @@ strategy("Fair Price Reversion", "FAIR PRICE", overlay = true, initial_capital =
      commission_type = strategy.commission.cash_per_contract, commission_value = 1, process_orders_on_close = true,
      margin_long = 5, margin_short = 5, max_boxes_count = 500)
 
-tradesOn = input.bool(true, "TRADES ON (untick = show fair price + ⚡ only, no trades)")
-histDays = input.int(30, "Calculate only the last N days (smaller = loads faster)", minval = 1, maxval = 3650)
-grpT = "Turn trade types on/off"
-onLong  = input.bool(true, "Longs", inline = "dir", group = grpT)
-onShort = input.bool(true, "Shorts", inline = "dir", group = grpT)
-on930   = input.bool(true, "toward 9:30 fair", inline = "src1", group = grpT)
-on6pm   = input.bool(true, "toward 6 PM fair", inline = "src1", group = grpT)
-on8pm   = input.bool(true, "toward 8 PM Asia fair", inline = "src1", group = grpT)
-onNew   = input.bool(true, "toward NEW FAIR", inline = "src2", group = grpT)
-onHour  = input.bool(true, "toward hourly fair", inline = "src2", group = grpT)
-onOwn   = input.bool(true, "toward your own times", inline = "src2", group = grpT)
-onMan   = input.bool(true, "toward MY FAIR (manual)", inline = "src3", group = grpT)
-on830   = input.bool(true, "toward 8:30 fair", inline = "src3", group = grpT)
-grpS = "Sessions"
-hoursMode = input.string("Regular + evening (9:30 AM–4 PM, 6–9:30 PM)", "Trade during", options = ["Regular hours only (9:30 AM–4 PM)", "Regular + evening (9:30 AM–4 PM, 6–9:30 PM)", "Evening only (6–9:30 PM)", "Overnight only (6 PM–9:30 AM)", "All hours (regular + overnight)", "Custom hours (below)"], group = grpS)
-customSess = input.session("1800-0930", "Custom hours (ET)", group = grpS)
-use830 = input.bool(true, "8:30–9:00 AM window: fair price = 8:30 open, trades allowed in this window", group = grpS)
-blackout = input.string("Off", "No trades during", options = ["Off", "Lunch 11:30–1:30", "12:00–2:00", "First 15 min (9:30–9:45)", "Last 30 min (3:30–4:00)", "Custom (below)"], group = grpS)
-blackSess = input.session("1130-1330", "Custom no-trade hours (ET)", group = grpS)
-lookback = input.string("All loaded history", "Show trades from", options = ["All loaded history", "Today only", "Past 24 hours", "Past 48 hours", "Past week"], group = grpS)
-grpR = "Rules"
-validPts = input.float(40, "Valid if minute-5 close within (pts) of the open", minval = 1, group = grpR)
-dispRule = input.string("Cole: bigger body than previous + closes past its wick", "Displacement candle rule", options = ["Cole: bigger body than previous + closes past its wick", "Strong: body ≥ K × average body"], group = grpR)
-prevMult = input.float(1.2, "Displacement body must be ≥ this × the previous candle's body", minval = 1.0, step = 0.1, group = grpR)
-solidPct = input.float(50, "Displacement must be solid: body ≥ this % of the candle range (0 = off)", minval = 0, maxval = 100, group = grpR)
-kBody    = input.float(3.0, "Displacement: body ≥ K × average body (last 20)", minval = 1, step = 0.5, group = grpR)
-minAway  = input.float(20, "Entry must be at least this far from fair price (pts)", minval = 0, group = grpR)
-minR     = input.float(1.0, "Take-profit must be ≥ this many R (1 = allow 1:1)", minval = 1.0, step = 0.1, group = grpR)
-grpX = "Stop loss (each step can be turned off)"
-useSwing = input.bool(true, "1) Stop below the swing low / above the swing high", group = grpX)
-swingLen = input.int(20, "…swing = lowest low / highest high of the last N candles", minval = 3, group = grpX)
-useLevel = input.bool(true, "2) If the swing stop is too far: stop beyond the nearest support / resistance (pivot)", group = grpX)
-pivLen   = input.int(3, "…pivot strength (candles each side)", minval = 1, group = grpX)
-use11    = input.bool(true, "3) If still too far: 1:1 stop (same distance as the target)", group = grpX)
-useCandle = input.bool(false, "Instead: stop just beyond the displacement candle", group = grpX)
-buf      = input.float(2, "Stop buffer beyond the candle (pts)", minval = 0, group = grpR)
-maxPer   = input.int(10, "Max trades per session", minval = 1, group = grpR)
-skipList = input.text_area("", "Skip these trades (one per line or comma: YYYY-MM-DD HH:MM, chart time ET) — the reversion stays open for the next one", group = grpR)
-tpFollow = input.bool(true, "Open trade's take-profit moves to the NEW fair price when fair price changes", group = grpR)
-oneRev   = input.bool(true, "Only ONE trade per reversion (next trade only after price touches fair price again)", group = grpR)
-maxLossDir = input.int(2, "Stop trading a direction after this many LOSSES IN A ROW in that direction (0 = off)", minval = 0, group = grpR)
-retryAfterStop = input.bool(true, "…but if that trade is STOPPED OUT, allow another trade in the same reversion", group = grpR)
-grpM = "Fair price moves (Cole)"
-useMove  = input.bool(true, "Fair price moves when price settles at a new level", group = grpM)
-mvBars   = input.int(15, "…after this many minutes of sideways trading", minval = 5, group = grpM)
-mvBand   = input.float(15, "…with all closes within (pts)", minval = 1, group = grpM)
-mvDist   = input.float(30, "…at least this far from the current fair price (pts)", minval = 5, group = grpM)
-useAsia  = input.bool(true, "Reset fair price at 20:00 (Asia open)", group = grpM)
-manOn    = input.bool(true, "MANUAL fair price: use my own level (click the chart when asked; drag it later)", group = grpM)
-manPrice = input.price(0, "…my fair price", inline = "myfair", confirm = true, group = grpM)
-manFrom  = input.time(0, "…from", inline = "myfair", confirm = true, group = grpM)
-manTo    = input.time(0, "…until (2nd click)", inline = "myfairend", confirm = true, group = grpM)
-fpMins   = input.int(0, "…optional: your time-based fair price lasts this many minutes (0 = stays until you change it / next session)", minval = 0, group = grpM)
-oldFair = input.string("Fade old ones", "Old fair price lines (once replaced)", options = ["Show all", "Fade old ones", "Hide old ones"], group = grpM)
-quickFair = input.string("Off", "Quick fair price reset at", options = ["Off", "10:00", "10:30", "11:00", "12:00", "13:00", "14:00", "15:00"], group = grpM)
-fpTimes  = input.string("", "Your own fair price times (ET, HH:MM, comma-separated, e.g. 10:30, 13:00) → fair = that candle's open", group = grpM)
-useHour  = input.bool(false, "Fair price = every hour's open (resets at :00 each hour)", group = grpM)
-hourValid = input.bool(true, "…hourly fair price needs the 5th minute within the valid distance too", group = grpM)
-grpZ = "Size"
-riskUsd  = input.float(250, "Risk per trade ($) — use 1–2 on the $10 Vest account", minval = 1, group = grpZ)
-maxQty   = input.float(50, "Max size", minval = 0.001, group = grpZ)
-showScore = input.bool(true, "Scoreboard", group = grpZ)
-scFrom    = input.time(timestamp("2026-11-01T00:00:00-05:00"), "Scoreboard: count trades FROM", group = grpZ)
-scTo      = input.time(timestamp("2030-12-31T00:00:00-05:00"), "Scoreboard: count trades TO", group = grpZ)
-scHours   = input.session("0000-0000", "Scoreboard: only trades entered between these hours (ET; 0000-0000 = all day)", group = grpZ)
-scorePos  = input.string("Bottom left", "Scoreboard position", options = ["Bottom left", "Top left", "Bottom right", "Top right", "Middle right"], group = grpZ)
-boxText   = input.bool(false, "Show SL / TP prices on the boxes (hover the BUY/SELL tag for them anyway)", group = grpZ)
-showDisp  = input.bool(true, "Mark EVERY displacement candle toward fair price (alert on each)", group = grpZ)
-dispSize  = input.string("Small ⚡ (hover for details)", "Displacement marks", options = ["Small ⚡ (hover for details)", "Big labels", "Off (alerts only)"], group = grpZ)
+// ═════════ SETTINGS (numbered sections, top to bottom) ═════════
+g1 = "① Trades"
+tradesOn  = input.bool(true, "Take trades", group = g1, tooltip = "Off = only fair price lines and ⚡ marks, no trades")
+onLong    = input.bool(true, "Longs", inline = "dir", group = g1)
+onShort   = input.bool(true, "Shorts", inline = "dir", group = g1)
+lookback  = input.string("Past month", "Show / calculate the last", options = ["Today only", "Past 2 days", "Past week", "Past 2 weeks", "Past month", "Past 3 months", "Past year"], group = g1,
+     tooltip = "Shorter = loads faster. Nothing older than this is calculated or drawn.")
+maxPer    = input.int(10, "Max trades per session", minval = 1, group = g1)
+riskUsd   = input.float(250, "Risk per trade ($)", minval = 1, group = g1, tooltip = "Use 1–2 on the $10 Vest account")
+maxQty    = input.float(50, "Max size (contracts)", minval = 0.001, group = g1)
+skipList  = input.text_area("", "Skip these trades (YYYY-MM-DD HH:MM, one per line)", group = g1, tooltip = "Chart time (New York). The reversion stays open for the next signal.")
+
+g2 = "② Trade toward which fair prices"
+on930   = input.bool(true, "9:30", inline = "s1", group = g2)
+on6pm   = input.bool(true, "6 PM", inline = "s1", group = g2)
+on8pm   = input.bool(true, "8 PM Asia", inline = "s1", group = g2)
+on830   = input.bool(true, "8:30", inline = "s1", group = g2)
+onNew   = input.bool(true, "NEW FAIR", inline = "s2", group = g2)
+onHour  = input.bool(true, "Hourly", inline = "s2", group = g2)
+onOwn   = input.bool(true, "My reset times", inline = "s2", group = g2)
+onMan   = input.bool(true, "MY FAIR (clicked)", inline = "s2", group = g2)
+
+g3 = "③ When to trade (New York time)"
+hoursMode  = input.string("Regular + evening (9:30 AM–4 PM, 6–9:30 PM)", "Trade during", options = ["Regular hours only (9:30 AM–4 PM)", "Regular + evening (9:30 AM–4 PM, 6–9:30 PM)", "Evening only (6–9:30 PM)", "Overnight only (6 PM–9:30 AM)", "All hours (regular + overnight)", "Custom hours (below)"], group = g3)
+customSess = input.session("1800-0930", "…custom hours", group = g3)
+blackout   = input.string("Off", "No trades during", options = ["Off", "Lunch 11:30–1:30", "12:00–2:00", "First 15 min (9:30–9:45)", "Last 30 min (3:30–4:00)", "Custom (below)"], group = g3)
+blackSess  = input.session("1130-1330", "…custom no-trade hours", group = g3)
+use830     = input.bool(true, "8:30–9:00 AM window (fair = 8:30 open, trades allowed)", group = g3)
+
+g4 = "④ Fair price: automatic changes"
+validPts  = input.float(40, "Fair price valid if the 5th-minute close is within (pts)", minval = 1, group = g4)
+useMove   = input.bool(true, "NEW FAIR when price goes sideways at a new level", group = g4)
+mvBars    = input.int(15, "…sideways for (minutes)", minval = 5, group = g4)
+mvBand    = input.float(15, "…all closes within (pts)", minval = 1, group = g4)
+mvDist    = input.float(30, "…at least this far from the old fair (pts)", minval = 5, group = g4)
+useAsia   = input.bool(true, "Reset at 8 PM (Asia open)", group = g4)
+useHour   = input.bool(false, "Reset every hour (:00 open)", group = g4)
+hourValid = input.bool(true, "…hourly reset must pass the 5th-minute check too", group = g4)
+
+g5 = "⑤ Fair price: change it myself"
+quickFair = input.string("Off", "Reset fair price at", options = ["Off", "10:00", "10:30", "11:00", "12:00", "13:00", "14:00", "15:00"], group = g5, tooltip = "Fair price = that candle's open")
+fpTimes   = input.string("", "…or type times (HH:MM, comma)", group = g5, tooltip = "e.g. 10:30, 13:00. Each one = that candle's open.")
+fpMins    = input.int(0, "…lasts (minutes, 0 = until it changes again)", minval = 0, group = g5, tooltip = "After this many minutes, fair price goes back to what it was before your reset.")
+manOn     = input.bool(true, "Use MY FAIR price between two clicks", group = g5, tooltip = "TradingView asks for 3 clicks when you add the script: price, start, end. Drag the yellow line or its ends later. Only that window changes; everything else stays the same.")
+manPrice  = input.price(0, "MY FAIR price", inline = "myfair", confirm = true, group = g5)
+manFrom   = input.time(0, "from", inline = "myfair", confirm = true, group = g5)
+manTo     = input.time(0, "until", inline = "myfairend", confirm = true, group = g5)
+
+g6 = "⑥ Entry rules"
+dispRule  = input.string("Cole: bigger body than previous + closes past its wick", "Displacement rule", options = ["Cole: bigger body than previous + closes past its wick", "Strong: body ≥ K × average body"], group = g6)
+prevMult  = input.float(1.2, "Body ≥ this × previous candle's body", minval = 1.0, step = 0.1, group = g6)
+solidPct  = input.float(50, "Body ≥ this % of the candle (0 = off)", minval = 0, maxval = 100, group = g6)
+kBody     = input.float(3.0, "(Strong rule) body ≥ K × average body", minval = 1, step = 0.5, group = g6)
+minAway   = input.float(20, "Entry at least this far from fair (pts)", minval = 0, group = g6)
+minR      = input.float(1.0, "Target ≥ this many R", minval = 1.0, step = 0.1, group = g6)
+oneRev    = input.bool(true, "One trade per reversion (until price touches fair again)", group = g6)
+retryAfterStop = input.bool(true, "…but allow another try after a stop-out", group = g6)
+maxLossDir = input.int(2, "Pause a direction after this many losses in a row (0 = off)", minval = 0, group = g6)
+tpFollow  = input.bool(true, "Open trade's target follows a new fair price", group = g6)
+
+g7 = "⑦ Stop loss (first one that fits is used)"
+useCandle = input.bool(false, "Just beyond the displacement candle (ignores 1–3)", group = g7)
+useSwing  = input.bool(true, "1) Swing low / high", inline = "sw", group = g7)
+swingLen  = input.int(20, "of last N candles", minval = 3, inline = "sw", group = g7)
+useLevel  = input.bool(true, "2) Nearest support / resistance", inline = "lv", group = g7)
+pivLen    = input.int(3, "pivot strength", minval = 1, inline = "lv", group = g7)
+use11     = input.bool(true, "3) 1:1 (same distance as the target)", group = g7)
+buf       = input.float(2, "Stop buffer (pts)", minval = 0, group = g7)
+
+g8 = "⑧ What to show"
+showTrades = input.bool(true, "Trade boxes + BUY / SELL tags", group = g8)
+showRes    = input.bool(true, "WIN / LOSS tags", group = g8)
+boxText    = input.bool(false, "SL / TP prices written on the boxes", group = g8)
+showDisp   = input.bool(true, "⚡ on every displacement toward fair (+ alert)", group = g8)
+dispSize   = input.string("Small ⚡ (hover for details)", "⚡ style", options = ["Small ⚡ (hover for details)", "Big labels", "Off (alerts only)"], group = g8)
+oldFair    = input.string("Fade old ones", "Old fair price lines", options = ["Show all", "Fade old ones", "Hide old ones"], group = g8)
+showScore  = input.bool(true, "Scoreboard", inline = "sc", group = g8)
+scorePos   = input.string("Bottom left", "", options = ["Bottom left", "Top left", "Bottom right", "Top right", "Middle right"], inline = "sc", group = g8)
+scFrom     = input.time(timestamp("2026-11-01T00:00:00-05:00"), "Scoreboard counts from", group = g8)
+scTo       = input.time(timestamp("2030-12-31T00:00:00-05:00"), "…to", group = g8)
+scHours    = input.session("0000-0000", "…only trades entered between (0000-0000 = all day)", group = g8)
 
 string TZ = "America/New_York"
 int mn = hour(time, TZ) * 60 + minute(time, TZ)
 // fair-price sessions (always tracked): DAY 09:30-16:00 (fair = 09:30 open) and NIGHT 18:00-09:30 (fair = 18:00 open, 20:00 Asia reset)
-bool histOK = time >= timenow - histDays * 86400000        // older bars are skipped entirely (fast loading)
+int dayStart = timestamp(TZ, year(timenow, TZ), month(timenow, TZ), dayofmonth(timenow, TZ), 0, 0)
+int DAY = 86400000
+int lookFrom = lookback == "Today only" ? dayStart : lookback == "Past 2 days" ? timenow - 2 * DAY : lookback == "Past week" ? timenow - 7 * DAY : lookback == "Past 2 weeks" ? timenow - 14 * DAY : lookback == "Past month" ? timenow - 31 * DAY : lookback == "Past 3 months" ? timenow - 92 * DAY : timenow - 366 * DAY
+bool histOK = time >= lookFrom        // older bars are skipped entirely (fast loading)
 bool inDay = histOK and mn >= 570 and mn < 960
 bool inNight = histOK and (mn >= 1080 or mn < 570)
 bool inEve = inNight and mn >= 1080
@@ -99,9 +114,7 @@ bool hrsOK = hoursMode == "Regular hours only (9:30 AM–4 PM)" ? inDay :
      hoursMode == "Overnight only (6 PM–9:30 AM)" ? inNight :
      hoursMode == "All hours (regular + overnight)" ? inSes :
      not na(time(timeframe.period, customSess, TZ))
-int dayStart = timestamp(TZ, year(timenow, TZ), month(timenow, TZ), dayofmonth(timenow, TZ), 0, 0)
-int lookFrom = lookback == "Today only" ? dayStart : lookback == "Past 24 hours" ? timenow - 86400000 : lookback == "Past 48 hours" ? timenow - 2 * 86400000 : lookback == "Past week" ? timenow - 7 * 86400000 : 0
-bool lookOK = time >= lookFrom
+bool lookOK = true
 bool in830 = histOK and use830 and mn >= 510 and mn < 540
 bool blackOn = blackout == "Lunch 11:30–1:30" ? (mn >= 690 and mn < 810) : blackout == "12:00–2:00" ? (mn >= 720 and mn < 840) :
      blackout == "First 15 min (9:30–9:45)" ? (mn >= 570 and mn < 585) : blackout == "Last 30 min (3:30–4:00)" ? (mn >= 930 and mn < 960) :
@@ -294,6 +307,8 @@ var float tTarget = na
 var string tId = ""
 var bool tFrom830 = false
 var bool tCount = true
+var int lastEntryT = na
+var int nAll = 0
 if (strategy.position_size != 0 or strategy.opentrades > 0) and not na(slBox)
     box.set_right(slBox, bar_index)
     box.set_right(tpBox, bar_index)
@@ -331,8 +346,9 @@ if strategy.closedtrades > lastClosed
         else
             nL += 1
             sumLossR += rRes
-    label.new(bar_index, rRes > 0 ? high : low, (rRes > 0 ? "✅ WIN " : "❌ LOSS ") + (rRes >= 0 ? "+" : "") + str.tostring(rRes, "#.0") + "R",
-         style = rRes > 0 ? label.style_label_down : label.style_label_up, color = rRes > 0 ? color.new(color.green, 0) : color.new(color.red, 0), textcolor = color.white, size = size.small)
+    if showRes
+        label.new(bar_index, rRes > 0 ? high : low, (rRes > 0 ? "✅ WIN " : "❌ LOSS ") + (rRes >= 0 ? "+" : "") + str.tostring(rRes, "#.0") + "R",
+             style = rRes > 0 ? label.style_label_down : label.style_label_up, color = rRes > 0 ? color.new(color.green, 0) : color.new(color.red, 0), textcolor = color.white, size = size.small)
     lastClosed := strategy.closedtrades
 bool skipThis = false
 if str.length(skipList) > 0 and (lng or sht) and inSes
@@ -353,12 +369,15 @@ if tradesOn and srcOK and ((lng and onLong) or (sht and onShort)) and inSes and 
         strategy.exit(id + "X", id, stop = stp, limit = fair)
         nTr += 1
         revLock := true
-        label.new(bar_index, dr == 1 ? low : high, (dr == 1 ? "BUY" : "SELL") + " → fair " + str.tostring(rr, "#.0") + "R",
-             style = dr == 1 ? label.style_label_up : label.style_label_down, color = dr == 1 ? color.new(color.teal, 10) : color.new(color.red, 10), textcolor = color.white, size = size.tiny,
-             tooltip = "Displacement toward fair price\nEntry " + str.tostring(close, format.mintick) + "\nStop " + str.tostring(stp, format.mintick) + " (" + how + ")\nTarget (fair) " + str.tostring(fair, format.mintick) + "\nSize " + str.tostring(qty))
-        slBox := box.new(bar_index, math.max(close, stp), bar_index + 1, math.min(close, stp), border_color = color.new(color.red, 40), bgcolor = color.new(color.red, 80), text = boxText ? "SL " + str.tostring(stp, format.mintick) + " (" + how + ")" : "", text_color = color.white, text_size = size.tiny, text_halign = text.align_left)
-        tpBox := box.new(bar_index, math.max(close, fair), bar_index + 1, math.min(close, fair), border_color = color.new(color.green, 40), bgcolor = color.new(color.green, 80), text = boxText ? "TP fair " + str.tostring(fair, format.mintick) + " · " + str.tostring(rr, "#.0") + "R" : "", text_color = color.white, text_size = size.tiny, text_halign = text.align_left)
+        if showTrades
+            label.new(bar_index, dr == 1 ? low : high, (dr == 1 ? "BUY" : "SELL") + " → fair " + str.tostring(rr, "#.0") + "R",
+                 style = dr == 1 ? label.style_label_up : label.style_label_down, color = dr == 1 ? color.new(color.teal, 10) : color.new(color.red, 10), textcolor = color.white, size = size.small,
+                 tooltip = "Displacement toward fair price\nEntry " + str.tostring(close, format.mintick) + "\nStop " + str.tostring(stp, format.mintick) + " (" + how + ")\nTarget (fair) " + str.tostring(fair, format.mintick) + "\nSize " + str.tostring(qty))
+        slBox := not showTrades ? na : box.new(bar_index, math.max(close, stp), bar_index + 1, math.min(close, stp), border_color = color.new(color.red, 40), bgcolor = color.new(color.red, 80), text = boxText ? "SL " + str.tostring(stp, format.mintick) + " (" + how + ")" : "", text_color = color.white, text_size = size.tiny, text_halign = text.align_left)
+        tpBox := not showTrades ? na : box.new(bar_index, math.max(close, fair), bar_index + 1, math.min(close, fair), border_color = color.new(color.green, 40), bgcolor = color.new(color.green, 80), text = boxText ? "TP fair " + str.tostring(fair, format.mintick) + " · " + str.tostring(rr, "#.0") + "R" : "", text_color = color.white, text_size = size.tiny, text_halign = text.align_left)
         tEntry := close
+        lastEntryT := time
+        nAll += 1
         tRisk := risk
         tDir := dr
         tPlanRR := rr
@@ -371,7 +390,7 @@ if tradesOn and srcOK and ((lng and onLong) or (sht and onShort)) and inSes and 
 if strategy.position_size != 0 and (not inSes or sesStart or (use830 and mn == 540 and tFrom830))
     strategy.close_all(comment = "session end")
 
-var table sb = table.new(scorePos == "Bottom left" ? position.bottom_left : scorePos == "Top left" ? position.top_left : scorePos == "Bottom right" ? position.bottom_right : scorePos == "Top right" ? position.top_right : position.middle_right, 2, 8, bgcolor = color.new(color.black, 15), border_width = 1)
+var table sb = table.new(scorePos == "Bottom left" ? position.bottom_left : scorePos == "Top left" ? position.top_left : scorePos == "Bottom right" ? position.bottom_right : scorePos == "Top right" ? position.top_right : position.middle_right, 2, 10, bgcolor = color.new(color.black, 15), border_width = 1)
 if showScore and barstate.islast
     int n = nW + nL
     table.cell(sb, 0, 0, "Fair Price scoreboard " + str.format_time(scFrom, "MMM d", TZ) + (scTo < timenow ? " – " + str.format_time(scTo, "MMM d", TZ) : " →") + (scHours == "0000-0000" ? "" : " · " + scHours), text_color = color.fuchsia, text_size = size.small)
@@ -388,6 +407,10 @@ if showScore and barstate.islast
     table.cell(sb, 1, 5, n > 0 ? (sumR >= 0 ? "+" : "") + str.tostring(sumR / n, "#.00") + "R" : "—", text_color = sumR >= 0 ? color.lime : color.red, text_size = size.small)
     table.cell(sb, 0, 6, "Total", text_color = color.white, text_size = size.small)
     table.cell(sb, 1, 6, (sumR >= 0 ? "+" : "") + str.tostring(sumR, "#.0") + "R", text_color = sumR >= 0 ? color.lime : color.red, text_size = size.small)
+    table.cell(sb, 0, 8, "Trades on chart", text_color = color.white, text_size = size.small)
+    table.cell(sb, 1, 8, str.tostring(nAll) + " since " + str.format_time(lookFrom, "MMM d", TZ), text_color = color.white, text_size = size.small)
+    table.cell(sb, 0, 9, "Last trade", text_color = color.white, text_size = size.small)
+    table.cell(sb, 1, 9, na(lastEntryT) ? (tradesOn ? "none yet: check ② and ③" : "Take trades is OFF") : str.format_time(lastEntryT, "MMM d HH:mm", TZ), text_color = na(lastEntryT) ? color.orange : color.white, text_size = size.small)
     table.cell(sb, 0, 7, "4-yr test", text_color = color.gray, text_size = size.tiny)
     table.cell(sb, 1, 7, "day: +0.05R/trade, + in all 3 periods", text_color = color.gray, text_size = size.tiny)
 
