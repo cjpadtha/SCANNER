@@ -43,6 +43,8 @@ grpZ = "Size"
 riskUsd  = input.float(250, "Risk per trade ($) — use 1–2 on the $10 Vest account", minval = 1, group = grpZ)
 maxQty   = input.float(50, "Max size", minval = 0.001, group = grpZ)
 showScore = input.bool(true, "Scoreboard", group = grpZ)
+scorePos  = input.string("Bottom left", "Scoreboard position", options = ["Bottom left", "Top left", "Bottom right", "Top right", "Middle right"], group = grpZ)
+boxText   = input.bool(false, "Show SL / TP prices on the boxes (hover the BUY/SELL tag for them anyway)", group = grpZ)
 showDisp  = input.bool(true, "Mark EVERY displacement candle toward fair price (alert on each)", group = grpZ)
 dispSize  = input.string("Small ⚡ (hover for details)", "Displacement marks", options = ["Small ⚡ (hover for details)", "Big labels", "Off (alerts only)"], group = grpZ)
 
@@ -191,7 +193,7 @@ if strategy.closedtrades > lastClosed
         nL += 1
         sumLossR += rRes
     label.new(bar_index, rRes > 0 ? high : low, (rRes > 0 ? "✅ WIN " : "❌ LOSS ") + (rRes >= 0 ? "+" : "") + str.tostring(rRes, "#.0") + "R",
-         style = rRes > 0 ? label.style_label_down : label.style_label_up, color = rRes > 0 ? color.new(color.green, 0) : color.new(color.red, 0), textcolor = color.white, size = size.tiny)
+         style = rRes > 0 ? label.style_label_down : label.style_label_up, color = rRes > 0 ? color.new(color.green, 0) : color.new(color.red, 0), textcolor = color.white, size = size.small)
     lastClosed := strategy.closedtrades
 if inSes and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 and (lng or sht) and not (oneRev and revLock)
     int dr = lng ? 1 : -1
@@ -210,8 +212,8 @@ if inSes and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 a
         label.new(bar_index, dr == 1 ? low : high, (dr == 1 ? "BUY" : "SELL") + " → fair " + str.tostring(rr, "#.0") + "R",
              style = dr == 1 ? label.style_label_up : label.style_label_down, color = dr == 1 ? color.new(color.teal, 10) : color.new(color.red, 10), textcolor = color.white, size = size.tiny,
              tooltip = "Displacement toward fair price\nEntry " + str.tostring(close, format.mintick) + "\nStop " + str.tostring(stp, format.mintick) + " (" + how + ")\nTarget (fair) " + str.tostring(fair, format.mintick) + "\nSize " + str.tostring(qty))
-        slBox := box.new(bar_index, math.max(close, stp), bar_index + 1, math.min(close, stp), border_color = color.new(color.red, 40), bgcolor = color.new(color.red, 80), text = "SL " + str.tostring(stp, format.mintick) + " (" + how + ")", text_color = color.white, text_size = size.tiny, text_halign = text.align_left)
-        tpBox := box.new(bar_index, math.max(close, fair), bar_index + 1, math.min(close, fair), border_color = color.new(color.green, 40), bgcolor = color.new(color.green, 80), text = "TP fair " + str.tostring(fair, format.mintick) + " · " + str.tostring(rr, "#.0") + "R", text_color = color.white, text_size = size.tiny, text_halign = text.align_left)
+        slBox := box.new(bar_index, math.max(close, stp), bar_index + 1, math.min(close, stp), border_color = color.new(color.red, 40), bgcolor = color.new(color.red, 80), text = boxText ? "SL " + str.tostring(stp, format.mintick) + " (" + how + ")" : "", text_color = color.white, text_size = size.tiny, text_halign = text.align_left)
+        tpBox := box.new(bar_index, math.max(close, fair), bar_index + 1, math.min(close, fair), border_color = color.new(color.green, 40), bgcolor = color.new(color.green, 80), text = boxText ? "TP fair " + str.tostring(fair, format.mintick) + " · " + str.tostring(rr, "#.0") + "R" : "", text_color = color.white, text_size = size.tiny, text_halign = text.align_left)
         tEntry := close
         tRisk := risk
         tDir := dr
@@ -220,22 +222,22 @@ if inSes and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 a
 if strategy.position_size != 0 and not inSes
     strategy.close_all(comment = "session end")
 
-var table sb = table.new(position.bottom_right, 2, 8, bgcolor = color.new(color.black, 15), border_width = 1)
+var table sb = table.new(scorePos == "Bottom left" ? position.bottom_left : scorePos == "Top left" ? position.top_left : scorePos == "Bottom right" ? position.bottom_right : scorePos == "Top right" ? position.top_right : position.middle_right, 2, 8, bgcolor = color.new(color.black, 15), border_width = 1)
 if showScore and barstate.islast
     int n = nW + nL
-    table.cell(sb, 0, 0, "Fair Price scoreboard (this chart)", text_color = color.fuchsia, text_size = size.small)
+    table.cell(sb, 0, 0, "Fair Price scoreboard", text_color = color.fuchsia, text_size = size.small)
     table.cell(sb, 1, 0, strategy.position_size != 0 ? "1 trade open" : "", text_color = color.gray, text_size = size.small)
     table.cell(sb, 0, 1, "Trades closed", text_color = color.white, text_size = size.small)
     table.cell(sb, 1, 1, str.tostring(n), text_color = color.white, text_size = size.small)
     table.cell(sb, 0, 2, "Won", text_color = color.white, text_size = size.small)
     table.cell(sb, 1, 2, n > 0 ? str.tostring(nW) + " / " + str.tostring(n) + " = " + str.tostring(100.0 * nW / n, "#") + "%" : "—", text_color = color.white, text_size = size.small)
-    table.cell(sb, 0, 3, "Avg win / avg loss", text_color = color.white, text_size = size.small)
+    table.cell(sb, 0, 3, "Avg win / loss", text_color = color.white, text_size = size.small)
     table.cell(sb, 1, 3, (nW > 0 ? "+" + str.tostring(sumWinR / nW, "#.00") + "R" : "—") + " / " + (nL > 0 ? str.tostring(sumLossR / nL, "#.00") + "R" : "—"), text_color = color.white, text_size = size.small)
-    table.cell(sb, 0, 4, "Avg planned R:R", text_color = color.white, text_size = size.small)
+    table.cell(sb, 0, 4, "Planned R:R", text_color = color.white, text_size = size.small)
     table.cell(sb, 1, 4, n > 0 ? str.tostring(sumPlanRR / n, "#.0") + " : 1" : "—", text_color = color.white, text_size = size.small)
-    table.cell(sb, 0, 5, "Avg result per trade", text_color = color.white, text_size = size.small)
+    table.cell(sb, 0, 5, "Avg per trade", text_color = color.white, text_size = size.small)
     table.cell(sb, 1, 5, n > 0 ? (sumR >= 0 ? "+" : "") + str.tostring(sumR / n, "#.00") + "R" : "—", text_color = sumR >= 0 ? color.lime : color.red, text_size = size.small)
     table.cell(sb, 0, 6, "Total", text_color = color.white, text_size = size.small)
     table.cell(sb, 1, 6, (sumR >= 0 ? "+" : "") + str.tostring(sumR, "#.0") + "R · $" + str.tostring(strategy.netprofit, "#.##"), text_color = sumR >= 0 ? color.lime : color.red, text_size = size.small)
-    table.cell(sb, 0, 7, "4-yr test (same rules)", text_color = color.gray, text_size = size.tiny)
-    table.cell(sb, 1, 7, "one per reversion: 42% won · +1.24R / −1.05R · ≈ −0.08R per trade", text_color = color.gray, text_size = size.tiny)
+    table.cell(sb, 0, 7, "4-yr test", text_color = color.gray, text_size = size.tiny)
+    table.cell(sb, 1, 7, "42% won · −0.08R/trade", text_color = color.gray, text_size = size.tiny)
