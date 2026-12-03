@@ -8,7 +8,7 @@
 // 4-year NQ test (vault: Research/2026-12-01 Liquidity sweep model): sweep fades are NOT positive in all periods for any level type;
 // best were overnight / Asia levels in 2025 only. Use the lines for context; treat the trades as a test, not a proven edge.
 // Chart: NQ1! / MNQ1! 5-minute, regular + extended hours (needs overnight bars for ON / Asia / London). Simulation only.
-strategy("Liquidity Sweep Model", "LIQ SWEEP", overlay = true, max_bars_back = 5000, initial_capital = 50000, max_lines_count = 300, max_labels_count = 500,
+strategy("Liquidity Sweep Model", "LIQ SWEEP", overlay = true, max_bars_back = 5000, initial_capital = 50000, max_lines_count = 300, max_labels_count = 500, max_boxes_count = 500,
      commission_type = strategy.commission.cash_per_contract, commission_value = 1, process_orders_on_close = true,
      margin_long = 5, margin_short = 5)
 
@@ -179,6 +179,25 @@ for i = 0 to array.size(levels) - 1
             sName := array.get(names, i)
         alert("Liquidity sweep: " + array.get(names, i) + (isH ? " (wick above, closed below → possible short)" : " (wick below, closed above → possible long)") + " @ " + str.tostring(close, format.mintick), alert.freq_once_per_bar_close)
 
+// ── trade drawing: red SL box, green TP box (stretch until the exit), WIN/LOSS tag at the exit
+var box lsSl = na
+var box lsTp = na
+var float lsEntry = na
+var float lsRisk = na
+var int lsDir = 0
+var int lsClosed = 0
+if strategy.position_size != 0 and not na(lsSl)
+    box.set_right(lsSl, bar_index)
+    box.set_right(lsTp, bar_index)
+if strategy.closedtrades > lsClosed
+    if not na(lsSl)
+        box.set_right(lsSl, bar_index)
+        box.set_right(lsTp, bar_index)
+    float px = strategy.closedtrades.exit_price(strategy.closedtrades - 1)
+    float rr = na(lsRisk) or lsRisk == 0 ? 0.0 : (px - lsEntry) * lsDir / lsRisk
+    label.new(bar_index, rr > 0 ? high : low, (rr > 0 ? "✅ WIN +" : "❌ LOSS ") + str.tostring(rr, "#.0") + "R", style = rr > 0 ? label.style_label_down : label.style_label_up,
+         color = rr > 0 ? color.new(color.green, 0) : color.new(color.red, 0), textcolor = color.white, size = size.small)
+    lsClosed := strategy.closedtrades
 // ── optional trades
 if doTrade and sDir != 0 and strategy.position_size == 0 and hhmm >= tStart and hhmm <= tEnd and (not useTrend or sDir == dTrend)
     float stp = sExt - sDir * buf
@@ -190,6 +209,11 @@ if doTrade and sDir != 0 and strategy.position_size == 0 and hhmm >= tStart and 
         string id = sDir == 1 ? "L" : "S"
         strategy.entry(id, sDir == 1 ? strategy.long : strategy.short, qty = qty, comment = sName)
         strategy.exit(id + "X", id, stop = stp, limit = tp)
+        lsSl := box.new(bar_index, math.max(close, stp), bar_index + 1, math.min(close, stp), border_color = color.new(color.red, 40), bgcolor = color.new(color.red, 80), text = "SL " + str.tostring(stp, format.mintick), text_color = color.white, text_size = size.tiny, text_halign = text.align_left)
+        lsTp := box.new(bar_index, math.max(close, tp), bar_index + 1, math.min(close, tp), border_color = color.new(color.green, 40), bgcolor = color.new(color.green, 80), text = "TP " + str.tostring(tp, format.mintick) + " (" + str.tostring(tgtR, "#.0") + "R)", text_color = color.white, text_size = size.tiny, text_halign = text.align_left)
+        lsEntry := close
+        lsRisk := pts
+        lsDir := sDir
 if strategy.position_size != 0 and isRth and mn >= 955
     strategy.close_all(comment = "15:55")
 
