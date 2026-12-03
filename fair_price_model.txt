@@ -46,7 +46,7 @@ useAsia  = input.bool(true, "Reset fair price at 20:00 (Asia open)", group = grp
 manOn    = input.bool(true, "MANUAL fair price: use my own level (click the chart when asked; drag it later)", group = grpM)
 manPrice = input.price(0, "…my fair price", inline = "myfair", confirm = true, group = grpM)
 manFrom  = input.time(0, "…from", inline = "myfair", confirm = true, group = grpM)
-manTo    = input.time(timestamp("2030-12-31T00:00:00-05:00"), "…until", group = grpM)
+manTo    = input.time(0, "…until (2nd click)", inline = "myfairend", confirm = true, group = grpM)
 fpMins   = input.int(0, "…optional: your time-based fair price lasts this many minutes (0 = stays until you change it / next session)", minval = 0, group = grpM)
 fpTimes  = input.string("", "Your own fair price times (ET, HH:MM, comma-separated, e.g. 10:30, 13:00) → fair = that candle's open", group = grpM)
 useHour  = input.bool(false, "Fair price = every hour's open (resets at :00 each hour)", group = grpM)
@@ -116,13 +116,6 @@ if not na(myFairEnd) and bar_index >= myFairEnd and inSes and not myFair
     label.new(bar_index, fair, "back to previous fair", style = label.style_label_right, color = color.new(color.fuchsia, 30), textcolor = color.white, size = size.tiny)
 if sesStart
     myFairEnd := na
-// MANUAL fair price (your choice): overrides the model's fair price inside your from/until window
-bool manActive = manOn and manPrice > 0 and time >= manFrom and time <= manTo
-if manActive and fair != manPrice
-    fair := manPrice
-    valid := true
-    fairLn := line.new(bar_index, manPrice, bar_index + 1, manPrice, color = color.new(color.yellow, 0), width = 3)
-    label.new(bar_index, manPrice, "MY FAIR " + str.tostring(manPrice, format.mintick), style = label.style_label_right, color = color.new(color.yellow, 0), textcolor = color.black, size = size.small)
 if inEve and useAsia and mn == 1200
     fair := open
     fairLn := line.new(bar_index, open, bar_index + 1, open, color = color.new(color.yellow, 0), width = 2)
@@ -139,6 +132,12 @@ if inSes and k == 4
     if not valid
         label.new(bar_index, high, "ran away → no fair-price trades", style = label.style_label_down, color = color.new(color.gray, 30), textcolor = color.white, size = size.tiny)
 
+// MANUAL fair price window (click + drag): overrides fair price ONLY between your two points; everything else uses the model's fair price
+bool manActive = manOn and manPrice > 0 and manFrom > 0 and manTo > manFrom and time >= manFrom and time <= manTo
+float fairModel = fair
+if manActive
+    fair := manPrice
+    valid := true
 float body = math.abs(close - open)
 float avgB = ta.sma(body, 20)[1]
 float rng = high - low
@@ -149,7 +148,7 @@ bool lng = close > open and close < fair - minAway and (cole ? (bigger and close
 bool sht = close < open and close > fair + minAway and (cole ? (bigger and close < low[1]) : (big and (high - close) / rng >= 0.75))
 // one trade per reversion: locked after an entry until price trades back through fair price (or fair price resets)
 var bool revLock = false
-if sesStart or (inEve and useAsia and mn == 1200) or (useHour and inSes and minute(time, TZ) == 0) or myFair or (manActive and not manActive[1])
+if sesStart or (inEve and useAsia and mn == 1200) or (useHour and inSes and minute(time, TZ) == 0) or myFair or (manActive and not manActive[1]) or (manActive[1] and not manActive)
     revLock := false
 if revLock and low <= fair and high >= fair
     revLock := false
@@ -312,3 +311,15 @@ if showScore and barstate.islast
 bool dispOn = showDisp and dispSize == "Small ⚡ (hover for details)" and inSes and k >= 5 and not na(fair)
 plotshape(dispOn and lng, "Displacement long", shape.triangleup, location.belowbar, color.new(color.lime, 0), text = "⚡", textcolor = color.lime, size = size.tiny)
 plotshape(dispOn and sht, "Displacement short", shape.triangledown, location.abovebar, color.new(color.red, 0), text = "⚡", textcolor = color.red, size = size.tiny)
+
+// restore the model's own fair price after this bar (so your manual window never changes other times or sessions)
+if manActive
+    fair := fairModel
+// draw your manual fair price segment from the 1st click to the 2nd click
+var line manLn = na
+var label manLb = na
+if barstate.islast and manOn and manPrice > 0 and manFrom > 0 and manTo > manFrom
+    line.delete(manLn)
+    label.delete(manLb)
+    manLn := line.new(manFrom, manPrice, manTo, manPrice, xloc = xloc.bar_time, color = color.new(color.yellow, 0), width = 3)
+    manLb := label.new(manFrom, manPrice, "MY FAIR " + str.tostring(manPrice, format.mintick), xloc = xloc.bar_time, style = label.style_label_right, color = color.new(color.yellow, 0), textcolor = color.black, size = size.small)
