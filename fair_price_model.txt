@@ -103,6 +103,12 @@ bool cole = str.startswith(dispRule, "Cole")
 bool bigger = body > math.abs(close[1] - open[1])
 bool lng = close > open and close < fair - minAway and (cole ? (bigger and close > high[1]) : (big and (close - low) / rng >= 0.75))
 bool sht = close < open and close > fair + minAway and (cole ? (bigger and close < low[1]) : (big and (high - close) / rng >= 0.75))
+// one trade per reversion: locked after an entry until price trades back through fair price (or fair price resets)
+var bool revLock = false
+if sesStart or (inEve and useAsia and mn == 1200) or (useHour and inSes and minute(time, TZ) == 0)
+    revLock := false
+if revLock and low <= fair and high >= fair
+    revLock := false
 // stop: swing → nearest pivot level → 1:1 (each optional); "too far" = target smaller than the minimum R
 float pl = ta.pivotlow(low, pivLen, pivLen)
 float ph = ta.pivothigh(high, pivLen, pivLen)
@@ -155,12 +161,6 @@ if showDisp and inSes and k >= 5 and (lng or sht) and not na(fair)
         label.new(bar_index, lng ? low : high, "⚡", style = lng ? label.style_label_up : label.style_label_down,
              color = color.new(color.black, 100), textcolor = lng ? color.lime : color.red, size = size.tiny, tooltip = dTxt)
     alert("⚡ DISPLACEMENT " + (lng ? "LONG" : "SHORT") + " " + syminfo.ticker + " @ " + str.tostring(close, format.mintick) + " → fair price " + str.tostring(fair, format.mintick) + " (" + str.tostring(dRR, "#.0") + "R)" + why2, alert.freq_once_per_bar_close)
-// one trade per reversion: locked after an entry until price trades back through fair price (or fair price resets)
-var bool revLock = false
-if sesStart or (inEve and useAsia and mn == 1200) or (useHour and inSes and minute(time, TZ) == 0)
-    revLock := false
-if revLock and low <= fair and high >= fair
-    revLock := false
 // open-trade tracking (for the boxes and the result labels)
 var box slBox = na
 var box tpBox = na
