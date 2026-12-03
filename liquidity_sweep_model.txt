@@ -97,37 +97,39 @@ else if isRth
 [dC, dE] = request.security(syminfo.tickerid, "D", [close[1], ta.ema(close, 20)[1]], lookahead = barmerge.lookahead_on)
 int dTrend = na(dE) ? 0 : dC > dE ? 1 : -1
 
-// ── lines for the current day (redrawn each bar, kept short)
-var array<line> lns = array.new<line>()
+// ── lines: plotted step lines (always render; show every day's levels, not just today's)
+bool afterOR = isRth and mn >= 585
+plot(showPD ? pdh : na, "PDH (prior day high)", color.red, 2, plot.style_linebr)
+plot(showPD ? pdl : na, "PDL (prior day low)", color.green, 2, plot.style_linebr)
+plot(showON ? onH : na, "Overnight high", color.purple, 1, plot.style_linebr)
+plot(showON ? onL : na, "Overnight low", color.purple, 1, plot.style_linebr)
+plot(showAS ? asH : na, "Asia high", color.teal, 1, plot.style_linebr)
+plot(showAS ? asL : na, "Asia low", color.teal, 1, plot.style_linebr)
+plot(showLN ? lnH : na, "London high", color.blue, 1, plot.style_linebr)
+plot(showLN ? lnL : na, "London low", color.blue, 1, plot.style_linebr)
+plot(showOR and afterOR ? orH : na, "OR15 high (9:30-9:45)", color.orange, 2, plot.style_linebr)
+plot(showOR and afterOR ? orL : na, "OR15 low (9:30-9:45)", color.orange, 2, plot.style_linebr)
+plot(showDY and isRth ? dH : na, "Day high", color.gray, 1, plot.style_stepline)
+plot(showDY and isRth ? dL : na, "Day low", color.gray, 1, plot.style_stepline)
+// names at the right edge (last bar only)
 var array<label> lbs = array.new<label>()
-var int sesBar = na
-var int sesT = na
-if rthStart
-    sesBar := bar_index
-    sesT := time
-f_line(float y, string txt, color col, bool on) =>
-    if on and not na(y) and not na(sesBar)
-        array.push(lns, line.new(sesT, y, time + 5 * timeframe.in_seconds() * 1000, y, xloc = xloc.bar_time, color = col, width = 1, style = line.style_solid))
-        array.push(lbs, label.new(bar_index + 5, y, txt, style = label.style_label_left, color = color.new(color.black, 100), textcolor = col, size = size.tiny))
+f_tag(float y, string txt, color col, bool on) =>
+    if on and not na(y)
+        array.push(lbs, label.new(bar_index + 3, y, txt, style = label.style_label_left, color = color.new(color.black, 100), textcolor = col, size = size.tiny))
 if barstate.islast
-    for l in lns
-        line.delete(l)
-    for b in lbs
-        label.delete(b)
-    array.clear(lns)
+    for lb in lbs
+        label.delete(lb)
     array.clear(lbs)
-    f_line(pdh, "PDH", color.red, showPD)
-    f_line(pdl, "PDL", color.green, showPD)
-    f_line(onH, "ON high", color.purple, showON)
-    f_line(onL, "ON low", color.purple, showON)
-    f_line(asH, "Asia high", color.teal, showAS)
-    f_line(asL, "Asia low", color.teal, showAS)
-    f_line(lnH, "London high", color.blue, showLN)
-    f_line(lnL, "London low", color.blue, showLN)
-    f_line(mn >= 585 or not isRth ? orH : na, "OR15 high (9:45)", color.orange, showOR)
-    f_line(mn >= 585 or not isRth ? orL : na, "OR15 low (9:45)", color.orange, showOR)
-    f_line(dH[1], "Day high", color.gray, showDY)
-    f_line(dL[1], "Day low", color.gray, showDY)
+    f_tag(pdh, "PDH", color.red, showPD)
+    f_tag(pdl, "PDL", color.green, showPD)
+    f_tag(onH, "ON high", color.purple, showON)
+    f_tag(onL, "ON low", color.purple, showON)
+    f_tag(asH, "Asia high", color.teal, showAS)
+    f_tag(asL, "Asia low", color.teal, showAS)
+    f_tag(lnH, "London high", color.blue, showLN)
+    f_tag(lnL, "London low", color.blue, showLN)
+    f_tag(orH, "OR15 high", color.orange, showOR)
+    f_tag(orL, "OR15 low", color.orange, showOR)
 
 // ── sweep detection on each closed candle (regular session); each level fires once per day
 var string fired = ""
