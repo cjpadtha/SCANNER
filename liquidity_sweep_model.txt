@@ -20,6 +20,8 @@ showAS  = input.bool(true, "Asia high / low (20:00-00:00)", group = grpL)
 showLN  = input.bool(true, "London high / low (02:00-05:00)", group = grpL)
 showOR  = input.bool(true, "Opening range 09:30-09:45 high / low", group = grpL)
 showDY  = input.bool(true, "Today's regular-session high / low", group = grpL)
+grpV = "Show period"
+lsLook = input.string("Past week", "Show lines, sweeps and trades from", options = ["Today only", "Past 24 hours", "Past 48 hours", "Past 3 days", "Past week", "Past 2 weeks", "All loaded history"], group = grpV)
 grpT = "Trades (test mode)"
 doTrade = input.bool(false, "Take sweep trades (strategy test)", group = grpT)
 useTrend = input.bool(true, "Only in the daily-trend direction (prior close vs 20-day EMA)", group = grpT)
@@ -38,6 +40,12 @@ int hhmm = hour(time, TZ) * 100 + minute(time, TZ)
 bool isRth = mn >= 570 and mn < 960
 bool rthStart = isRth and not (mn[1] >= 570 and mn[1] < 960)
 bool newON = mn >= 1080 and not (mn[1] >= 1080)            // 18:00 start of the overnight session
+
+// ── show period
+int lsDayStart = timestamp("America/New_York", year(timenow, "America/New_York"), month(timenow, "America/New_York"), dayofmonth(timenow, "America/New_York"), 0, 0)
+int lsFrom = lsLook == "Today only" ? lsDayStart : lsLook == "Past 24 hours" ? timenow - 86400000 : lsLook == "Past 48 hours" ? timenow - 2 * 86400000 :
+     lsLook == "Past 3 days" ? timenow - 3 * 86400000 : lsLook == "Past week" ? timenow - 7 * 86400000 : lsLook == "Past 2 weeks" ? timenow - 14 * 86400000 : 0
+bool inLook = time >= lsFrom
 
 // ── session levels
 var float pdh = na
@@ -100,18 +108,18 @@ int dTrend = na(dE) ? 0 : dC > dE ? 1 : -1
 
 // ── lines: plotted step lines (always render; show every day's levels, not just today's)
 bool afterOR = not (isRth and mn < 585)          // from 9:45 until the next 9:30 open (incl. evening + overnight)
-plot(showPD ? pdh : na, "PDH (prior day high)", color.red, 2, plot.style_linebr)
-plot(showPD ? pdl : na, "PDL (prior day low)", color.green, 2, plot.style_linebr)
-plot(showON ? onH : na, "Overnight high", color.purple, 1, plot.style_linebr)
-plot(showON ? onL : na, "Overnight low", color.purple, 1, plot.style_linebr)
-plot(showAS ? asH : na, "Asia high", color.teal, 1, plot.style_linebr)
-plot(showAS ? asL : na, "Asia low", color.teal, 1, plot.style_linebr)
-plot(showLN ? lnH : na, "London high", color.blue, 1, plot.style_linebr)
-plot(showLN ? lnL : na, "London low", color.blue, 1, plot.style_linebr)
-plot(showOR and afterOR ? orH : na, "OR15 high (9:30-9:45)", color.orange, 2, plot.style_linebr)
-plot(showOR and afterOR ? orL : na, "OR15 low (9:30-9:45)", color.orange, 2, plot.style_linebr)
-plot(showDY ? dH : na, "Day high (regular session; held after 4 PM)", color.gray, 1, plot.style_stepline)
-plot(showDY ? dL : na, "Day low (regular session; held after 4 PM)", color.gray, 1, plot.style_stepline)
+plot(inLook and showPD ? pdh : na, "PDH (prior day high)", color.red, 2, plot.style_linebr)
+plot(inLook and showPD ? pdl : na, "PDL (prior day low)", color.green, 2, plot.style_linebr)
+plot(inLook and showON ? onH : na, "Overnight high", color.purple, 1, plot.style_linebr)
+plot(inLook and showON ? onL : na, "Overnight low", color.purple, 1, plot.style_linebr)
+plot(inLook and showAS ? asH : na, "Asia high", color.teal, 1, plot.style_linebr)
+plot(inLook and showAS ? asL : na, "Asia low", color.teal, 1, plot.style_linebr)
+plot(inLook and showLN ? lnH : na, "London high", color.blue, 1, plot.style_linebr)
+plot(inLook and showLN ? lnL : na, "London low", color.blue, 1, plot.style_linebr)
+plot(inLook and showOR and afterOR ? orH : na, "OR15 high (9:30-9:45)", color.orange, 2, plot.style_linebr)
+plot(inLook and showOR and afterOR ? orL : na, "OR15 low (9:30-9:45)", color.orange, 2, plot.style_linebr)
+plot(inLook and showDY ? dH : na, "Day high (regular session; held after 4 PM)", color.gray, 1, plot.style_stepline)
+plot(inLook and showDY ? dL : na, "Day low (regular session; held after 4 PM)", color.gray, 1, plot.style_stepline)
 
 // ── name tags drawn where each line starts, every day (doesn't depend on the last bar)
 f_name(float y, string txt, color col, bool on) =>
@@ -169,7 +177,7 @@ names  = array.from("PDH", "PDL", "ON high", "ON low", "Asia high", "Asia low", 
 shows  = array.from(showPD, showPD, showON, showON, showAS, showAS, showLN, showLN, showOR and mn >= 585, showOR and mn >= 585, showDY and mn >= 600, showDY and mn >= 600)
 for i = 0 to array.size(levels) - 1
     bool isH = i % 2 == 0
-    if f_sweep(array.get(levels, i), array.get(names, i), isH, array.get(shows, i))
+    if inLook and f_sweep(array.get(levels, i), array.get(names, i), isH, array.get(shows, i))
         fired := fired + array.get(names, i) + ";"
         label.new(bar_index, isH ? high : low, "Sweep " + array.get(names, i), style = isH ? label.style_label_down : label.style_label_up,
              color = isH ? color.new(color.red, 15) : color.new(color.teal, 15), textcolor = color.white, size = size.tiny)
@@ -199,7 +207,7 @@ if strategy.closedtrades > lsClosed
          color = rr > 0 ? color.new(color.green, 0) : color.new(color.red, 0), textcolor = color.white, size = size.small)
     lsClosed := strategy.closedtrades
 // ── optional trades
-if doTrade and sDir != 0 and strategy.position_size == 0 and hhmm >= tStart and hhmm <= tEnd and (not useTrend or sDir == dTrend)
+if inLook and doTrade and sDir != 0 and strategy.position_size == 0 and hhmm >= tStart and hhmm <= tEnd and (not useTrend or sDir == dTrend)
     float stp = sExt - sDir * buf
     float pts = math.abs(close - stp)
     bool tooWide = useSkip and pts * syminfo.pointvalue > riskUsd
