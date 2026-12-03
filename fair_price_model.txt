@@ -152,7 +152,7 @@ if showDisp and inSes and k >= 5 and (lng or sht) and not na(fair)
              color = lng ? color.new(color.lime, 0) : color.new(color.red, 0), textcolor = color.black, size = size.small)
     else if dispSize != "Off (alerts only)"
         label.new(bar_index, lng ? low : high, "⚡", style = lng ? label.style_label_up : label.style_label_down,
-             color = color.new(color.black, 100), textcolor = lng ? color.lime : color.red, size = size.small, tooltip = dTxt)
+             color = color.new(color.black, 100), textcolor = lng ? color.lime : color.red, size = size.tiny, tooltip = dTxt)
     alert("⚡ DISPLACEMENT " + (lng ? "LONG" : "SHORT") + " " + syminfo.ticker + " @ " + str.tostring(close, format.mintick) + " → fair price " + str.tostring(fair, format.mintick) + " (" + str.tostring(dRR, "#.0") + "R)" + why2, alert.freq_once_per_bar_close)
 // open-trade tracking (for the boxes and the result labels)
 var box slBox = na
@@ -184,7 +184,7 @@ if strategy.closedtrades > lastClosed
         nL += 1
         sumLossR += rRes
     label.new(bar_index, rRes > 0 ? high : low, (rRes > 0 ? "✅ WIN " : "❌ LOSS ") + (rRes >= 0 ? "+" : "") + str.tostring(rRes, "#.0") + "R",
-         style = rRes > 0 ? label.style_label_down : label.style_label_up, color = rRes > 0 ? color.new(color.green, 0) : color.new(color.red, 0), textcolor = color.white, size = size.small)
+         style = rRes > 0 ? label.style_label_down : label.style_label_up, color = rRes > 0 ? color.new(color.green, 0) : color.new(color.red, 0), textcolor = color.white, size = size.tiny)
     lastClosed := strategy.closedtrades
 if inSes and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 and (lng or sht)
     int dr = lng ? 1 : -1
