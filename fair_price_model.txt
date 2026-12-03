@@ -35,6 +35,7 @@ buf      = input.float(2, "Stop buffer beyond the candle (pts)", minval = 0, gro
 maxPer   = input.int(10, "Max trades per session", minval = 1, group = grpR)
 skipList = input.text_area("", "Skip these trades (one per line or comma: YYYY-MM-DD HH:MM, chart time ET) — the reversion stays open for the next one", group = grpR)
 oneRev   = input.bool(true, "Only ONE trade per reversion (next trade only after price touches fair price again)", group = grpR)
+retryAfterStop = input.bool(true, "…but if that trade is STOPPED OUT, allow another trade in the same reversion", group = grpR)
 grpM = "Fair price moves (Cole)"
 useMove  = input.bool(true, "Fair price moves when price settles at a new level", group = grpM)
 mvBars   = input.int(15, "…after this many minutes of sideways trading", minval = 5, group = grpM)
@@ -189,6 +190,8 @@ if strategy.closedtrades > lastClosed
     int t = strategy.closedtrades - 1
     float px = strategy.closedtrades.exit_price(t)
     float rRes = na(tRisk) or tRisk == 0 ? 0.0 : (px - tEntry) * tDir / tRisk
+    if rRes <= 0 and retryAfterStop
+        revLock := false                       // reversion failed (stop hit first) → the same reversion can be traded again
     sumR += rRes
     sumPlanRR += nz(tPlanRR)
     if rRes > 0
