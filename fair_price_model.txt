@@ -9,11 +9,12 @@
 // 4-year NQ test (vault: Research/2026-12-03 Fair price reversion model): DAY with moving fair price +0.20 / +0.09 / −0.04R per trade
 // (2023-24 / 2025 / 2026); fixed 9:30 fair price lost in 2025-26; EVENING ≈ break-even. Not a proven edge — judge it with the scoreboard + your log.
 // Chart: NQ1! / MNQ1! (or Vest NDX perp) 1-minute, extended hours ON. Simulation only.
-strategy("Fair Price Reversion", "FAIR PRICE", overlay = true, max_bars_back = 5000, initial_capital = 50000, max_labels_count = 500, max_lines_count = 200,
+strategy("Fair Price Reversion", "FAIR PRICE", overlay = true, initial_capital = 50000, max_labels_count = 500, max_lines_count = 200,
      commission_type = strategy.commission.cash_per_contract, commission_value = 1, process_orders_on_close = true,
      margin_long = 5, margin_short = 5, max_boxes_count = 500)
 
 tradesOn = input.bool(true, "TRADES ON (untick = show fair price + ⚡ only, no trades)")
+histDays = input.int(30, "Calculate only the last N days (smaller = loads faster)", minval = 1, maxval = 3650)
 grpT = "Turn trade types on/off"
 onLong  = input.bool(true, "Longs", inline = "dir", group = grpT)
 onShort = input.bool(true, "Shorts", inline = "dir", group = grpT)
@@ -85,11 +86,12 @@ dispSize  = input.string("Small ⚡ (hover for details)", "Displacement marks", 
 string TZ = "America/New_York"
 int mn = hour(time, TZ) * 60 + minute(time, TZ)
 // fair-price sessions (always tracked): DAY 09:30-16:00 (fair = 09:30 open) and NIGHT 18:00-09:30 (fair = 18:00 open, 20:00 Asia reset)
-bool inDay = mn >= 570 and mn < 960
-bool inNight = mn >= 1080 or mn < 570
+bool histOK = time >= timenow - histDays * 86400000        // older bars are skipped entirely (fast loading)
+bool inDay = histOK and mn >= 570 and mn < 960
+bool inNight = histOK and (mn >= 1080 or mn < 570)
 bool inEve = inNight and mn >= 1080
 bool inSes = inDay or inNight
-bool sesStart = mn == 570 or (mn == 1080 and not (mn[1] >= 1080))
+bool sesStart = histOK and (mn == 570 or (mn == 1080 and not (mn[1] >= 1080)))
 // where trades are ALLOWED (your choice)
 bool hrsOK = hoursMode == "Regular hours only (9:30 AM–4 PM)" ? inDay :
      hoursMode == "Regular + evening (9:30 AM–4 PM, 6–9:30 PM)" ? (inDay or (mn >= 1080 and mn < 1290)) :
@@ -100,7 +102,7 @@ bool hrsOK = hoursMode == "Regular hours only (9:30 AM–4 PM)" ? inDay :
 int dayStart = timestamp(TZ, year(timenow, TZ), month(timenow, TZ), dayofmonth(timenow, TZ), 0, 0)
 int lookFrom = lookback == "Today only" ? dayStart : lookback == "Past 24 hours" ? timenow - 86400000 : lookback == "Past 48 hours" ? timenow - 2 * 86400000 : lookback == "Past week" ? timenow - 7 * 86400000 : 0
 bool lookOK = time >= lookFrom
-bool in830 = use830 and mn >= 510 and mn < 540
+bool in830 = histOK and use830 and mn >= 510 and mn < 540
 bool blackOn = blackout == "Lunch 11:30–1:30" ? (mn >= 690 and mn < 810) : blackout == "12:00–2:00" ? (mn >= 720 and mn < 840) :
      blackout == "First 15 min (9:30–9:45)" ? (mn >= 570 and mn < 585) : blackout == "Last 30 min (3:30–4:00)" ? (mn >= 930 and mn < 960) :
      blackout == "Custom (below)" ? not na(time(timeframe.period, blackSess, TZ)) : false
@@ -137,8 +139,9 @@ if useHour and inSes and minute(time, TZ) == 0 and not sesStart
 if useHour and hourValid and inSes and not na(hourBar) and bar_index - hourBar == 4
     valid := math.abs(close - fair) <= validPts
 // your own fair price times: at each listed time (inside a session) fair price = that candle's open
-string hhmm = str.format_time(time, "HH:mm", TZ)
-bool myFair = ((str.length(fpTimes) > 0 and str.contains(fpTimes, hhmm)) or (quickFair != "Off" and hhmm == quickFair)) and inSes and not sesStart
+bool wantOwn = str.length(fpTimes) > 0 or quickFair != "Off"
+string hhmm = histOK and wantOwn ? str.format_time(time, "HH:mm", TZ) : ""
+bool myFair = wantOwn and ((str.length(fpTimes) > 0 and str.contains(fpTimes, hhmm)) or (quickFair != "Off" and hhmm == quickFair)) and inSes and not sesStart
 var float fairBefore = na
 var int myFairEnd = na
 if myFair
@@ -160,7 +163,7 @@ if sesStart
 // 8:30–9:00 AM fair price window
 var float fairPre830 = na
 var string srcPre830 = ""
-if use830 and mn == 510
+if histOK and use830 and mn == 510
     fairPre830 := fair
     srcPre830 := fairSrc
     fair := open
@@ -331,8 +334,9 @@ if strategy.closedtrades > lastClosed
     label.new(bar_index, rRes > 0 ? high : low, (rRes > 0 ? "✅ WIN " : "❌ LOSS ") + (rRes >= 0 ? "+" : "") + str.tostring(rRes, "#.0") + "R",
          style = rRes > 0 ? label.style_label_down : label.style_label_up, color = rRes > 0 ? color.new(color.green, 0) : color.new(color.red, 0), textcolor = color.white, size = size.small)
     lastClosed := strategy.closedtrades
-string barKey = str.format_time(time, "yyyy-MM-dd HH:mm", TZ)
-bool skipThis = str.length(skipList) > 0 and str.contains(skipList, barKey)
+bool skipThis = false
+if str.length(skipList) > 0 and (lng or sht) and inSes
+    skipThis := str.contains(skipList, str.format_time(time, "yyyy-MM-dd HH:mm", TZ))
 if tradesOn and srcOK and ((lng and onLong) or (sht and onShort)) and inSes and tradeOK and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 and (lng or sht) and not (oneRev and revLock) and not (lng and blockL) and not (sht and blockS) and skipThis
     label.new(bar_index, lng ? low : high, "SKIPPED (you)", style = lng ? label.style_label_up : label.style_label_down, color = color.new(color.gray, 20), textcolor = color.white, size = size.tiny)
 if tradesOn and srcOK and ((lng and onLong) or (sht and onShort)) and inSes and tradeOK and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 and (lng or sht) and not (oneRev and revLock) and not (lng and blockL) and not (sht and blockS) and not skipThis
