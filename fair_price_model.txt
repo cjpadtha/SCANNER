@@ -1,6 +1,6 @@
 //@version=6
 // Fair Price Reversion model (Cole, 2026-12-03) — separate from ★ MAIN.
-// Two sessions (New York time):  DAY 09:30-16:00 → fair price = the 09:30 open;  EVENING 18:00-21:30 → fair price = the 18:00 open.
+// Fair price times (New York): 2:59 AM, 8:29 AM, 9:29 AM (day session start), 1:59 PM, 5:59 PM (evening start = first candle, market reopens 6 PM), 7:59 PM.
 // Fair price is valid only if price hasn't run away by the 5th minute (close of minute 5 within "Valid if within" pts).
 // Entry: a DISPLACEMENT candle moving back TOWARD fair price from beyond it (body ≥ K × the average of the last 20 bodies, closing in its
 // outer 25%). Enter at its close; stop just beyond the candle; take-profit = fair price, ONLY if it is ≥ the minimum R (TP > SL, Cole's rule).
@@ -26,10 +26,12 @@ maxQty    = input.float(50, "Max size (contracts)", minval = 0.001, group = g1)
 skipList  = input.text_area("", "Skip these trades (YYYY-MM-DD HH:MM, one per line)", group = g1, tooltip = "Chart time (New York). The reversion stays open for the next signal.")
 
 g2 = "② Trade toward which fair prices"
-on930   = input.bool(true, "9:30", inline = "s1", group = g2)
-on6pm   = input.bool(true, "6 PM", inline = "s1", group = g2)
-on8pm   = input.bool(true, "8 PM Asia", inline = "s1", group = g2)
-on830   = input.bool(true, "8:30", inline = "s1", group = g2)
+on259   = input.bool(true, "2:59 AM", inline = "s0", group = g2)
+on830   = input.bool(true, "8:29 AM", inline = "s0", group = g2)
+on930   = input.bool(true, "9:29 AM", inline = "s0", group = g2)
+on159   = input.bool(true, "1:59 PM", inline = "s1", group = g2)
+on6pm   = input.bool(true, "5:59 PM", inline = "s1", group = g2)
+on8pm   = input.bool(true, "7:59 PM", inline = "s1", group = g2)
 onNew   = input.bool(true, "NEW FAIR", inline = "s2", group = g2)
 onHour  = input.bool(true, "Hourly", inline = "s2", group = g2)
 onOwn   = input.bool(true, "My reset times", inline = "s2", group = g2)
@@ -41,7 +43,7 @@ hoursMode  = input.string("Regular + evening (9:30 AM–4 PM, 6–9:30 PM)", "Tr
 customSess = input.session("1800-0930", "…custom hours", group = g3)
 blackout   = input.string("Off", "No trades during", options = ["Off", "Lunch 11:30–1:30", "12:00–2:00", "First 15 min (9:30–9:45)", "Last 30 min (3:30–4:00)", "Custom (below)"], group = g3)
 blackSess  = input.session("1130-1330", "…custom no-trade hours", group = g3)
-use830     = input.bool(true, "8:30–9:00 AM window (fair = 8:30 open, trades allowed)", group = g3)
+use830     = input.bool(true, "8:29–9:00 AM window (fair = 8:29 open, trades allowed)", group = g3)
 
 g4 = "④ Fair price: automatic changes"
 validPts  = input.float(40, "Fair price valid if the 5th-minute close is within (pts)", minval = 1, group = g4)
@@ -49,7 +51,9 @@ useMove   = input.bool(true, "NEW FAIR when price goes sideways at a new level",
 mvBars    = input.int(15, "…sideways for (minutes)", minval = 5, group = g4)
 mvBand    = input.float(15, "…all closes within (pts)", minval = 1, group = g4)
 mvDist    = input.float(30, "…at least this far from the old fair (pts)", minval = 5, group = g4)
-useAsia   = input.bool(true, "Reset at 8 PM (Asia open)", group = g4)
+use259    = input.bool(true, "Reset at 2:59 AM (London)", group = g4)
+use159    = input.bool(true, "Reset at 1:59 PM", group = g4)
+useAsia   = input.bool(true, "Reset at 7:59 PM (Asia)", group = g4)
 useHour   = input.bool(false, "Reset every hour (:00 open)", group = g4)
 hourValid = input.bool(true, "…hourly reset must pass the 5th-minute check too", group = g4)
 useRc     = input.bool(true, "RE-CHECK fair after losses that never came close", group = g4, tooltip = "If trades keep getting stopped out and price never even got near fair price, that fair price is wrong. Fair price then moves to where price has actually been trading.")
@@ -107,11 +111,11 @@ int dayStart = timestamp(TZ, year(timenow, TZ), month(timenow, TZ), dayofmonth(t
 int DAY = 86400000
 int lookFrom = lookback == "Today only" ? dayStart : lookback == "Past 2 days" ? timenow - 2 * DAY : lookback == "Past week" ? timenow - 7 * DAY : lookback == "Past 2 weeks" ? timenow - 14 * DAY : lookback == "Past month" ? timenow - 31 * DAY : lookback == "Past 3 months" ? timenow - 92 * DAY : timenow - 366 * DAY
 bool histOK = time >= lookFrom        // older bars are skipped entirely (fast loading)
-bool inDay = histOK and mn >= 570 and mn < 960
-bool inNight = histOK and (mn >= 1080 or mn < 570)
-bool inEve = inNight and mn >= 1080
+bool inDay = histOK and mn >= 569 and mn < 960
+bool inNight = histOK and (mn >= 1079 or mn < 569)
+bool inEve = inNight and mn >= 1079
 bool inSes = inDay or inNight
-bool sesStart = histOK and (mn == 570 or (mn == 1080 and not (mn[1] >= 1080)))
+bool sesStart = histOK and (mn == 569 or (mn >= 1079 and not (mn[1] >= 1079)))     // 9:29 AM; 5:59 PM (the market is shut 5–6 PM, so the first candle at/after 5:59)
 // where trades are ALLOWED (your choice)
 bool hrsOK = hoursMode == "Regular hours only (9:30 AM–4 PM)" ? inDay :
      hoursMode == "Regular + evening (9:30 AM–4 PM, 6–9:30 PM)" ? (inDay or (mn >= 1080 and mn < 1290)) :
@@ -120,7 +124,7 @@ bool hrsOK = hoursMode == "Regular hours only (9:30 AM–4 PM)" ? inDay :
      hoursMode == "All hours (regular + overnight)" ? inSes :
      not na(time(timeframe.period, customSess, TZ))
 bool lookOK = true
-bool in830 = histOK and use830 and mn >= 510 and mn < 540
+bool in830 = histOK and use830 and mn >= 509 and mn < 540
 bool blackOn = blackout == "Lunch 11:30–1:30" ? (mn >= 690 and mn < 810) : blackout == "12:00–2:00" ? (mn >= 720 and mn < 840) :
      blackout == "First 15 min (9:30–9:45)" ? (mn >= 570 and mn < 585) : blackout == "Last 30 min (3:30–4:00)" ? (mn >= 930 and mn < 960) :
      blackout == "Custom (below)" ? not na(time(timeframe.period, blackSess, TZ)) : false
@@ -135,12 +139,12 @@ var label fairLbl = na
 var string fairSrc = ""
 if sesStart
     fair := open
-    fairSrc := mn == 570 ? "930" : "6pm"
+    fairSrc := mn == 569 ? "930" : "6pm"
     valid := false
     nTr := 0
     sesBar := bar_index
     fairLn := line.new(bar_index, open, bar_index + 1, open, color = color.new(color.fuchsia, 0), width = 2)
-    fairLbl := label.new(bar_index, open, (mn == 570 ? "9:30" : "6PM") + " FAIR PRICE", style = label.style_label_right, color = color.new(color.fuchsia, 20), textcolor = color.white, size = size.tiny)
+    fairLbl := label.new(bar_index, open, (mn == 569 ? "9:29" : "5:59 PM") + " FAIR PRICE", style = label.style_label_right, color = color.new(color.fuchsia, 20), textcolor = color.white, size = size.tiny)
 if inSes and not na(fairLn)
     line.set_x2(fairLn, bar_index)
 int k = na(sesBar) ? 0 : bar_index - sesBar
@@ -181,24 +185,31 @@ if sesStart
 // 8:30–9:00 AM fair price window
 var float fairPre830 = na
 var string srcPre830 = ""
-if histOK and use830 and mn == 510
+if histOK and use830 and mn == 509
     fairPre830 := fair
     srcPre830 := fairSrc
     fair := open
     fairSrc := "830"
     valid := true
     fairLn := line.new(bar_index, open, bar_index + 1, open, color = color.new(color.orange, 0), width = 2)
-    fairLbl := label.new(bar_index, open, "8:30 FAIR", style = label.style_label_right, color = color.new(color.orange, 10), textcolor = color.black, size = size.tiny)
+    fairLbl := label.new(bar_index, open, "8:29 FAIR", style = label.style_label_right, color = color.new(color.orange, 10), textcolor = color.black, size = size.tiny)
 if use830 and mn == 540 and not na(fairPre830)
     fair := fairPre830
     fairSrc := srcPre830
     fairPre830 := na
-if inEve and useAsia and mn == 1200
+// fixed resets at 2:59 AM and 1:59 PM: fair price = that candle's open
+if histOK and inSes and not sesStart and ((use259 and mn == 179) or (use159 and mn == 839))
+    fair := open
+    fairSrc := mn == 179 ? "259" : "159"
+    valid := true
+    fairLn := line.new(bar_index, open, bar_index + 1, open, color = color.new(color.fuchsia, 0), width = 2)
+    fairLbl := label.new(bar_index, open, (mn == 179 ? "2:59 AM" : "1:59 PM") + " FAIR", style = label.style_label_right, color = color.new(color.fuchsia, 20), textcolor = color.white, size = size.tiny)
+if inEve and useAsia and mn == 1199
     fair := open
     fairSrc := "8pm"
     valid := true                              // Asia open = fresh fair price
     fairLn := line.new(bar_index, open, bar_index + 1, open, color = color.new(color.yellow, 0), width = 2)
-    fairLbl := label.new(bar_index, open, "8PM ASIA FAIR", style = label.style_label_right, color = color.new(color.yellow, 20), textcolor = color.black, size = size.tiny)
+    fairLbl := label.new(bar_index, open, "7:59 PM ASIA FAIR", style = label.style_label_right, color = color.new(color.yellow, 20), textcolor = color.black, size = size.tiny)
 // fair price moves: price has traded sideways (closes within mvBand) for mvBars minutes, mvDist or more away from the current fair price
 float cMean = ta.sma(close, mvBars)
 float cSpan = ta.highest(close, mvBars) - ta.lowest(close, mvBars)
@@ -236,7 +247,7 @@ if manActive
     fair := manPrice
     valid := true
 string srcNow = manActive ? "man" : fairSrc
-bool srcOK = srcNow == "930" ? on930 : srcNow == "6pm" ? on6pm : srcNow == "8pm" ? on8pm : srcNow == "new" ? onNew : srcNow == "hour" ? onHour : srcNow == "own" ? onOwn : srcNow == "man" ? onMan : srcNow == "830" ? on830 : srcNow == "recheck" ? onRc : true
+bool srcOK = srcNow == "930" ? on930 : srcNow == "6pm" ? on6pm : srcNow == "8pm" ? on8pm : srcNow == "new" ? onNew : srcNow == "hour" ? onHour : srcNow == "own" ? onOwn : srcNow == "man" ? onMan : srcNow == "830" ? on830 : srcNow == "259" ? on259 : srcNow == "159" ? on159 : srcNow == "recheck" ? onRc : true
 float body = math.abs(close - open)
 float avgB = ta.sma(body, 20)[1]
 float rng = high - low
@@ -255,7 +266,7 @@ if sesStart or (not na(fair) and low <= fair and high >= fair) or fair != fair[1
 bool blockL = maxLossDir > 0 and lossL >= maxLossDir
 bool blockS = maxLossDir > 0 and lossS >= maxLossDir
 var bool revLock = false
-if sesStart or (use830 and (mn == 510 or mn == 540)) or (inEve and useAsia and mn == 1200) or (useHour and inSes and minute(time, TZ) == 0) or myFair or (manActive and not manActive[1]) or (manActive[1] and not manActive) or rcNow
+if sesStart or (use830 and (mn == 509 or mn == 540)) or (inEve and useAsia and mn == 1199) or (use259 and mn == 179) or (use159 and mn == 839) or (useHour and inSes and minute(time, TZ) == 0) or myFair or (manActive and not manActive[1]) or (manActive[1] and not manActive) or rcNow
     revLock := false
 if revLock and low <= fair and high >= fair
     revLock := false
