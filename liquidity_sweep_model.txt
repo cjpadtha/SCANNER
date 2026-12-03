@@ -8,7 +8,7 @@
 // 4-year NQ test (vault: Research/2026-12-01 Liquidity sweep model): sweep fades are NOT positive in all periods for any level type;
 // best were overnight / Asia levels in 2025 only. Use the lines for context; treat the trades as a test, not a proven edge.
 // Chart: NQ1! / MNQ1! 5-minute, regular + extended hours (needs overnight bars for ON / Asia / London). Simulation only.
-strategy("Liquidity Sweep Model", "LIQ SWEEP", overlay = true, max_bars_back = 5000, initial_capital = 50000, max_lines_count = 300, max_labels_count = 300,
+strategy("Liquidity Sweep Model", "LIQ SWEEP", overlay = true, max_bars_back = 5000, initial_capital = 50000, max_lines_count = 300, max_labels_count = 500,
      commission_type = strategy.commission.cash_per_contract, commission_value = 1, process_orders_on_close = true)
 
 // ── inputs
@@ -111,6 +111,25 @@ plot(showOR and afterOR ? orH : na, "OR15 high (9:30-9:45)", color.orange, 2, pl
 plot(showOR and afterOR ? orL : na, "OR15 low (9:30-9:45)", color.orange, 2, plot.style_linebr)
 plot(showDY ? dH : na, "Day high (regular session; held after 4 PM)", color.gray, 1, plot.style_stepline)
 plot(showDY ? dL : na, "Day low (regular session; held after 4 PM)", color.gray, 1, plot.style_stepline)
+
+// ── name tags drawn where each line starts, every day (doesn't depend on the last bar)
+f_name(float y, string txt, color col, bool on) =>
+    if on and not na(y)
+        label.new(bar_index, y, txt, style = label.style_label_right, color = col, textcolor = color.white, size = size.small)
+bool orDone = isRth and mn >= 585 and not (mn[1] >= 585 and mn[1] < 960)
+if rthStart
+    f_name(pdh, "PDH", color.red, showPD)
+    f_name(pdl, "PDL", color.green, showPD)
+    f_name(onH, "ON high", color.purple, showON)
+    f_name(onL, "ON low", color.purple, showON)
+    f_name(asH, "Asia high", color.teal, showAS)
+    f_name(asL, "Asia low", color.teal, showAS)
+    f_name(lnH, "London high", color.blue, showLN)
+    f_name(lnL, "London low", color.blue, showLN)
+if orDone
+    f_name(orH, "OR15 high", color.orange, showOR)
+    f_name(orL, "OR15 low", color.orange, showOR)
+
 // names at the right edge (last bar only)
 var array<label> lbs = array.new<label>()
 f_tag(float y, string txt, color col, bool on) =>
@@ -175,7 +194,8 @@ if strategy.position_size != 0 and isRth and mn >= 955
 
 // ── colour key (top right) so every line is named on screen
 showKey = input.bool(true, "Show colour key", group = grpL)
-var table key = table.new(position.top_right, 2, 7, bgcolor = color.new(color.black, 20), border_width = 1)
+keyPos  = input.string("Middle right", "Colour key position", options = ["Middle right", "Bottom right", "Top left", "Bottom left", "Top right"], group = grpL)
+var table key = table.new(keyPos == "Middle right" ? position.middle_right : keyPos == "Bottom right" ? position.bottom_right : keyPos == "Top left" ? position.top_left : keyPos == "Bottom left" ? position.bottom_left : position.top_right, 2, 7, bgcolor = color.new(color.black, 20), border_width = 1)
 f_key(int r, color c, string t) =>
     table.cell(key, 0, r, "━━", text_color = c, text_size = size.small)
     table.cell(key, 1, r, t, text_color = color.white, text_size = size.small, text_halign = text.align_left)
