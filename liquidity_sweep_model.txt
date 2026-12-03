@@ -9,7 +9,8 @@
 // best were overnight / Asia levels in 2025 only. Use the lines for context; treat the trades as a test, not a proven edge.
 // Chart: NQ1! / MNQ1! 5-minute, regular + extended hours (needs overnight bars for ON / Asia / London). Simulation only.
 strategy("Liquidity Sweep Model", "LIQ SWEEP", overlay = true, max_bars_back = 5000, initial_capital = 50000, max_lines_count = 300, max_labels_count = 500,
-     commission_type = strategy.commission.cash_per_contract, commission_value = 1, process_orders_on_close = true)
+     commission_type = strategy.commission.cash_per_contract, commission_value = 1, process_orders_on_close = true,
+     margin_long = 5, margin_short = 5)
 
 // ── inputs
 grpL = "Levels (lines)"
