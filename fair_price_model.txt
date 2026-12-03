@@ -29,6 +29,8 @@ grpS = "Sessions"
 hoursMode = input.string("Regular + evening (9:30 AM–4 PM, 6–9:30 PM)", "Trade during", options = ["Regular hours only (9:30 AM–4 PM)", "Regular + evening (9:30 AM–4 PM, 6–9:30 PM)", "Evening only (6–9:30 PM)", "Overnight only (6 PM–9:30 AM)", "All hours (regular + overnight)", "Custom hours (below)"], group = grpS)
 customSess = input.session("1800-0930", "Custom hours (ET)", group = grpS)
 use830 = input.bool(true, "8:30–9:00 AM window: fair price = 8:30 open, trades allowed in this window", group = grpS)
+blackout = input.string("Off", "No trades during", options = ["Off", "Lunch 11:30–1:30", "12:00–2:00", "First 15 min (9:30–9:45)", "Last 30 min (3:30–4:00)", "Custom (below)"], group = grpS)
+blackSess = input.session("1130-1330", "Custom no-trade hours (ET)", group = grpS)
 lookback = input.string("All loaded history", "Show trades from", options = ["All loaded history", "Today only", "Past 24 hours", "Past 48 hours", "Past week"], group = grpS)
 grpR = "Rules"
 validPts = input.float(40, "Valid if minute-5 close within (pts) of the open", minval = 1, group = grpR)
@@ -63,6 +65,7 @@ manPrice = input.price(0, "…my fair price", inline = "myfair", confirm = true,
 manFrom  = input.time(0, "…from", inline = "myfair", confirm = true, group = grpM)
 manTo    = input.time(0, "…until (2nd click)", inline = "myfairend", confirm = true, group = grpM)
 fpMins   = input.int(0, "…optional: your time-based fair price lasts this many minutes (0 = stays until you change it / next session)", minval = 0, group = grpM)
+quickFair = input.string("Off", "Quick fair price reset at", options = ["Off", "10:00", "10:30", "11:00", "12:00", "13:00", "14:00", "15:00"], group = grpM)
 fpTimes  = input.string("", "Your own fair price times (ET, HH:MM, comma-separated, e.g. 10:30, 13:00) → fair = that candle's open", group = grpM)
 useHour  = input.bool(false, "Fair price = every hour's open (resets at :00 each hour)", group = grpM)
 hourValid = input.bool(true, "…hourly fair price needs the 5th minute within the valid distance too", group = grpM)
@@ -97,7 +100,10 @@ int dayStart = timestamp(TZ, year(timenow, TZ), month(timenow, TZ), dayofmonth(t
 int lookFrom = lookback == "Today only" ? dayStart : lookback == "Past 24 hours" ? timenow - 86400000 : lookback == "Past 48 hours" ? timenow - 2 * 86400000 : lookback == "Past week" ? timenow - 7 * 86400000 : 0
 bool lookOK = time >= lookFrom
 bool in830 = use830 and mn >= 510 and mn < 540
-bool tradeOK = (hrsOK or in830) and lookOK
+bool blackOn = blackout == "Lunch 11:30–1:30" ? (mn >= 690 and mn < 810) : blackout == "12:00–2:00" ? (mn >= 720 and mn < 840) :
+     blackout == "First 15 min (9:30–9:45)" ? (mn >= 570 and mn < 585) : blackout == "Last 30 min (3:30–4:00)" ? (mn >= 930 and mn < 960) :
+     blackout == "Custom (below)" ? not na(time(timeframe.period, blackSess, TZ)) : false
+bool tradeOK = (hrsOK or in830) and lookOK and not blackOn
 
 var float fair = na
 var bool valid = false
@@ -130,7 +136,7 @@ if useHour and hourValid and inSes and not na(hourBar) and bar_index - hourBar =
     valid := math.abs(close - fair) <= validPts
 // your own fair price times: at each listed time (inside a session) fair price = that candle's open
 string hhmm = str.format_time(time, "HH:mm", TZ)
-bool myFair = str.length(fpTimes) > 0 and str.contains(fpTimes, hhmm) and inSes and not sesStart
+bool myFair = ((str.length(fpTimes) > 0 and str.contains(fpTimes, hhmm)) or (quickFair != "Off" and hhmm == quickFair)) and inSes and not sesStart
 var float fairBefore = na
 var int myFairEnd = na
 if myFair
