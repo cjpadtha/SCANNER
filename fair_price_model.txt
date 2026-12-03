@@ -105,7 +105,7 @@ var int hourBar = na
 if useHour and inSes and minute(time, TZ) == 0 and not sesStart
     fair := open
     hourBar := bar_index
-    valid := not hourValid
+    valid := not hourValid or valid
     fairLn := line.new(bar_index, open, bar_index + 1, open, color = color.new(color.orange, 0), width = 2)
     label.new(bar_index, open, str.tostring(hour(time, TZ) > 12 ? hour(time, TZ) - 12 : hour(time, TZ)) + ":00 FAIR", style = label.style_label_right, color = color.new(color.orange, 20), textcolor = color.black, size = size.tiny)
 if useHour and hourValid and inSes and not na(hourBar) and bar_index - hourBar == 4
@@ -132,6 +132,7 @@ if sesStart
     myFairEnd := na
 if inEve and useAsia and mn == 1200
     fair := open
+    valid := true                              // Asia open = fresh fair price
     fairLn := line.new(bar_index, open, bar_index + 1, open, color = color.new(color.yellow, 0), width = 2)
     label.new(bar_index, open, "8PM ASIA FAIR", style = label.style_label_right, color = color.new(color.yellow, 20), textcolor = color.black, size = size.tiny)
 // fair price moves: price has traded sideways (closes within mvBand) for mvBars minutes, mvDist or more away from the current fair price
@@ -139,6 +140,7 @@ float cMean = ta.sma(close, mvBars)
 float cSpan = ta.highest(close, mvBars) - ta.lowest(close, mvBars)
 if inSes and useMove and k >= mvBars and cSpan <= mvBand and math.abs(cMean - fair) >= mvDist
     fair := cMean
+    valid := true                              // a new fair price re-validates the session (even after a "ran away" open)
     fairLn := line.new(bar_index - mvBars + 1, cMean, bar_index + 1, cMean, color = color.new(color.aqua, 0), width = 2)     // drawn from where the sideways area began
     label.new(bar_index - mvBars + 1, cMean, "NEW FAIR", style = label.style_label_right, color = color.new(color.aqua, 20), textcolor = color.black, size = size.tiny)
 if inSes and k == 4
