@@ -20,7 +20,14 @@ validPts = input.float(40, "Valid if minute-5 close within (pts) of the open", m
 dispRule = input.string("Cole: bigger body than previous + closes past its wick", "Displacement candle rule", options = ["Cole: bigger body than previous + closes past its wick", "Strong: body ≥ K × average body"], group = grpR)
 kBody    = input.float(3.0, "Displacement: body ≥ K × average body (last 20)", minval = 1, step = 0.5, group = grpR)
 minAway  = input.float(3, "Price at least this far from fair price (pts)", minval = 0, group = grpR)
-minR     = input.float(2.0, "Take-profit must be ≥ this many R", minval = 1.1, step = 0.1, group = grpR)
+minR     = input.float(1.0, "Take-profit must be ≥ this many R (1 = allow 1:1)", minval = 1.0, step = 0.1, group = grpR)
+grpX = "Stop loss (each step can be turned off)"
+useSwing = input.bool(true, "1) Stop below the swing low / above the swing high", group = grpX)
+swingLen = input.int(20, "…swing = lowest low / highest high of the last N candles", minval = 3, group = grpX)
+useLevel = input.bool(true, "2) If the swing stop is too far: stop beyond the nearest support / resistance (pivot)", group = grpX)
+pivLen   = input.int(3, "…pivot strength (candles each side)", minval = 1, group = grpX)
+use11    = input.bool(true, "3) If still too far: 1:1 stop (same distance as the target)", group = grpX)
+useCandle = input.bool(false, "Instead: stop just beyond the displacement candle", group = grpX)
 buf      = input.float(2, "Stop buffer beyond the candle (pts)", minval = 0, group = grpR)
 maxPer   = input.int(2, "Max trades per session", minval = 1, group = grpR)
 grpM = "Fair price moves (Cole)"
@@ -94,20 +101,60 @@ bool cole = str.startswith(dispRule, "Cole")
 bool bigger = body > math.abs(close[1] - open[1])
 bool lng = close > open and close < fair - minAway and (cole ? (bigger and close > high[1]) : (big and (close - low) / rng >= 0.75))
 bool sht = close < open and close > fair + minAway and (cole ? (bigger and close < low[1]) : (big and (high - close) / rng >= 0.75))
+// stop: swing → nearest pivot level → 1:1 (each optional); "too far" = target smaller than the minimum R
+float pl = ta.pivotlow(low, pivLen, pivLen)
+float ph = ta.pivothigh(high, pivLen, pivLen)
+var float lastPL = na
+var float lastPH = na
+if not na(pl)
+    lastPL := pl
+if not na(ph)
+    lastPH := ph
+float swLo = ta.lowest(low, swingLen)
+float swHi = ta.highest(high, swingLen)
+f_stop(int dr) =>
+    float tgtD = math.abs(fair - close)
+    float st = na
+    string how = ""
+    if useCandle
+        st := dr == 1 ? low - buf : high + buf
+        how := "candle"
+    else
+        if useSwing
+            float c1 = dr == 1 ? swLo - buf : swHi + buf
+            if math.abs(close - c1) > 0 and tgtD / math.abs(close - c1) >= minR
+                st := c1
+                how := "swing"
+        if na(st) and useLevel
+            float lv = dr == 1 ? lastPL : lastPH
+            if not na(lv) and (dr == 1 ? lv < close : lv > close)
+                float c2 = dr == 1 ? lv - buf : lv + buf
+                if tgtD / math.abs(close - c2) >= minR
+                    st := c2
+                    how := "S/R level"
+        if na(st) and use11
+            st := close - dr * tgtD / math.max(minR, 1.0)
+            how := "1:1"
+    [st, how]
+[stL, howL] = f_stop(1)
+[stS, howS] = f_stop(-1)
+
 // every displacement candle toward fair price: label on the candle + alert at the candle close (even when no trade is taken)
 if showDisp and inSes and k >= 5 and (lng or sht) and not na(fair)
-    float dRisk = lng ? close - (low - buf) : (high + buf) - close
+    float dSt = lng ? stL : stS
+    float dRisk = na(dSt) ? na : math.abs(close - dSt)
     float dRR = dRisk > 0 ? math.abs(fair - close) / dRisk : na
-    string why2 = not valid ? " (fair price not valid)" : strategy.position_size != 0 ? " (already in a trade)" : nTr >= maxPer ? " (max trades reached)" : (dRR < minR ? " (target < " + str.tostring(minR, "#.0") + "R)" : "")
+    string why2 = not valid ? " (fair price not valid)" : strategy.position_size != 0 ? " (already in a trade)" : nTr >= maxPer ? " (max trades reached)" : (na(dSt) ? " (no stop fits: all stop options off or too far)" : "")
     label.new(bar_index, lng ? low : high, "⚡ DISPLACEMENT " + (lng ? "LONG" : "SHORT") + "\n→ fair " + str.tostring(fair, format.mintick) + " · " + str.tostring(dRR, "#.0") + "R" + why2,
          style = lng ? label.style_label_up : label.style_label_down, color = lng ? color.new(color.lime, 0) : color.new(color.red, 0), textcolor = color.black, size = size.normal)
     alert("⚡ DISPLACEMENT " + (lng ? "LONG" : "SHORT") + " " + syminfo.ticker + " @ " + str.tostring(close, format.mintick) + " → fair price " + str.tostring(fair, format.mintick) + " (" + str.tostring(dRR, "#.0") + "R)" + why2, alert.freq_once_per_bar_close)
 if inSes and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 and (lng or sht)
     int dr = lng ? 1 : -1
-    float stp = lng ? low - buf : high + buf
-    float risk = math.abs(close - stp)
-    float rr = math.abs(fair - close) / risk
-    if rr >= minR
+    float stp = lng ? stL : stS
+    string how = lng ? howL : howS
+    float risk = na(stp) ? na : math.abs(close - stp)
+    float rr = na(risk) or risk <= 0 ? na : math.abs(fair - close) / risk
+    if not na(rr) and rr >= minR * 0.999
         float qty = math.min(maxQty, riskUsd / (risk * syminfo.pointvalue))
         qty := syminfo.type == "futures" ? math.max(1, math.floor(qty)) : math.round(qty, 4)
         string id = dr == 1 ? "L" : "S"
@@ -116,7 +163,7 @@ if inSes and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 a
         nTr += 1
         label.new(bar_index, dr == 1 ? low : high, (dr == 1 ? "BUY" : "SELL") + " → fair " + str.tostring(rr, "#.0") + "R",
              style = dr == 1 ? label.style_label_up : label.style_label_down, color = dr == 1 ? color.new(color.teal, 10) : color.new(color.red, 10), textcolor = color.white, size = size.tiny,
-             tooltip = "Displacement toward fair price\nEntry " + str.tostring(close, format.mintick) + "\nStop " + str.tostring(stp, format.mintick) + "\nTarget (fair) " + str.tostring(fair, format.mintick) + "\nSize " + str.tostring(qty))
+             tooltip = "Displacement toward fair price\nEntry " + str.tostring(close, format.mintick) + "\nStop " + str.tostring(stp, format.mintick) + " (" + how + ")\nTarget (fair) " + str.tostring(fair, format.mintick) + "\nSize " + str.tostring(qty))
         box.new(bar_index, math.max(close, stp), bar_index + 15, math.min(close, stp), border_color = color.new(color.red, 60), bgcolor = color.new(color.red, 85))
         box.new(bar_index, math.max(close, fair), bar_index + 15, math.min(close, fair), border_color = color.new(color.green, 60), bgcolor = color.new(color.green, 85))
         alert("Fair price " + (dr == 1 ? "LONG" : "SHORT") + " @ " + str.tostring(close, format.mintick) + " stop " + str.tostring(stp, format.mintick) + " target " + str.tostring(fair, format.mintick) + " (" + str.tostring(rr, "#.0") + "R)", alert.freq_once_per_bar_close)
