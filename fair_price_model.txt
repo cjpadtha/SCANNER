@@ -81,6 +81,7 @@ oneRev    = input.bool(true, "One trade per reversion (until price touches fair 
 retryAfterStop = input.bool(true, "…but allow another try after a stop-out", group = g6)
 maxLossDir = input.int(2, "Pause a direction after this many losses in a row (0 = off)", minval = 0, group = g6)
 tpFollow  = input.bool(true, "Open trade's target follows a new fair price", group = g6)
+exitWrong = input.bool(true, "Close the trade if a new fair price forms at / past the entry", group = g6, tooltip = "Example: you are short toward the 1:59 fair below, but price goes sideways and a NEW FAIR forms right where you sold. The reversion is gone, so the trade closes instead of sitting until the stop.")
 extMode   = input.string("Take, but score separately", "EXTENDED TARGET trades (fair price unrealistically far)", options = ["Take, but score separately", "Don't take (mark only)", "Treat as normal"], group = g6,
      tooltip = "A trade is EXTENDED when its take-profit is too far away to be a realistic reversion (fair price is stale). They get a purple ⚠ EXTENDED tag and their own scoreboard line, so they never mix with normal trades.")
 extPts    = input.float(100, "…extended if the target is more than (pts) away", minval = 10, group = g6)
@@ -364,6 +365,10 @@ if tpFollow and strategy.position_size != 0 and not na(tTarget) and not na(fair)
         box.set_top(tpBox, math.max(tEntry, fair))
         box.set_bottom(tpBox, math.min(tEntry, fair))
     label.new(bar_index, fair, "TP → new fair " + str.tostring(fair, format.mintick), style = label.style_label_left, color = color.new(color.aqua, 20), textcolor = color.black, size = size.tiny)
+// fair price moved to (or past) the entry while a trade is open → there is nothing left to revert to → close the trade now
+else if exitWrong and strategy.position_size != 0 and not na(tTarget) and not na(fair) and not na(fair[1]) and fair != fair[1] and (tDir == 1 ? fair <= tEntry : fair >= tEntry)
+    strategy.close(tId, comment = "fair moved")
+    label.new(bar_index, close, "EXIT: fair price moved to the entry", style = tDir == 1 ? label.style_label_down : label.style_label_up, color = color.new(color.aqua, 20), textcolor = color.black, size = size.tiny)
 if strategy.closedtrades > lastClosed
     if not na(slBox)
         box.set_right(slBox, bar_index)        // boxes end exactly on the candle where the trade hit fair price (or the stop)
