@@ -9,8 +9,9 @@
 // 4-year NQ test (vault: Research/2026-12-03 Fair price reversion model): DAY with moving fair price +0.20 / +0.09 / −0.04R per trade
 // (2023-24 / 2025 / 2026); fixed 9:30 fair price lost in 2025-26; EVENING ≈ break-even. Not a proven edge — judge it with the scoreboard + your log.
 // Chart: NQ1! / MNQ1! (or Vest NDX perp) 1-minute, extended hours ON. Simulation only.
-strategy("Fair Price Reversion", "FAIR PRICE", overlay = true, max_bars_back = 5000, initial_capital = 50000, max_labels_count = 300, max_lines_count = 200,
-     commission_type = strategy.commission.cash_per_contract, commission_value = 1, process_orders_on_close = true)
+strategy("Fair Price Reversion", "FAIR PRICE", overlay = true, max_bars_back = 5000, initial_capital = 50000, max_labels_count = 500, max_lines_count = 200,
+     commission_type = strategy.commission.cash_per_contract, commission_value = 1, process_orders_on_close = true,
+     margin_long = 5, margin_short = 5, max_boxes_count = 500)
 
 grpS = "Sessions"
 useDay = input.bool(true, "Day session 09:30-16:00 (fair price = 09:30 open)", group = grpS)
@@ -160,9 +161,7 @@ if showDisp and inSes and k >= 5 and (lng or sht) and not na(fair)
     if dispSize == "Big labels"
         label.new(bar_index, lng ? low : high, "⚡ " + dTxt, style = lng ? label.style_label_up : label.style_label_down,
              color = lng ? color.new(color.lime, 0) : color.new(color.red, 0), textcolor = color.black, size = size.small)
-    else if dispSize != "Off (alerts only)"
-        label.new(bar_index, lng ? low : high, "⚡", style = lng ? label.style_label_up : label.style_label_down,
-             color = color.new(color.black, 100), textcolor = lng ? color.lime : color.red, size = size.tiny, tooltip = dTxt)
+
     alert("⚡ DISPLACEMENT " + (lng ? "LONG" : "SHORT") + " " + syminfo.ticker + " @ " + str.tostring(close, format.mintick) + " → fair price " + str.tostring(fair, format.mintick) + " (" + str.tostring(dRR, "#.0") + "R)" + why2, alert.freq_once_per_bar_close)
 // open-trade tracking (for the boxes and the result labels)
 var box slBox = na
@@ -245,3 +244,8 @@ if showScore and barstate.islast
     table.cell(sb, 1, 6, (sumR >= 0 ? "+" : "") + str.tostring(sumR, "#.0") + "R · $" + str.tostring(strategy.netprofit, "#.##"), text_color = sumR >= 0 ? color.lime : color.red, text_size = size.small)
     table.cell(sb, 0, 7, "4-yr test", text_color = color.gray, text_size = size.tiny)
     table.cell(sb, 1, 7, "day: +0.05R/trade, + in all 3 periods", text_color = color.gray, text_size = size.tiny)
+
+// ⚡ marks as plotted shapes (no 500-label limit, so every past day keeps its marks)
+bool dispOn = showDisp and dispSize == "Small ⚡ (hover for details)" and inSes and k >= 5 and not na(fair)
+plotshape(dispOn and lng, "Displacement long", shape.triangleup, location.belowbar, color.new(color.lime, 0), text = "⚡", textcolor = color.lime, size = size.tiny)
+plotshape(dispOn and sht, "Displacement short", shape.triangledown, location.abovebar, color.new(color.red, 0), text = "⚡", textcolor = color.red, size = size.tiny)
