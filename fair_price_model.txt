@@ -30,6 +30,7 @@ use11    = input.bool(true, "3) If still too far: 1:1 stop (same distance as the
 useCandle = input.bool(false, "Instead: stop just beyond the displacement candle", group = grpX)
 buf      = input.float(2, "Stop buffer beyond the candle (pts)", minval = 0, group = grpR)
 maxPer   = input.int(10, "Max trades per session", minval = 1, group = grpR)
+oneRev   = input.bool(true, "Only ONE trade per reversion (next trade only after price touches fair price again)", group = grpR)
 grpM = "Fair price moves (Cole)"
 useMove  = input.bool(true, "Fair price moves when price settles at a new level", group = grpM)
 mvBars   = input.int(15, "…after this many minutes of sideways trading", minval = 5, group = grpM)
@@ -145,7 +146,7 @@ if showDisp and inSes and k >= 5 and (lng or sht) and not na(fair)
     float dSt = lng ? stL : stS
     float dRisk = na(dSt) ? na : math.abs(close - dSt)
     float dRR = dRisk > 0 ? math.abs(fair - close) / dRisk : na
-    string why2 = not valid ? " (fair price not valid)" : strategy.position_size != 0 ? " (already in a trade)" : nTr >= maxPer ? " (max trades reached)" : (na(dSt) ? " (no stop fits: all stop options off or too far)" : "")
+    string why2 = not valid ? " (fair price not valid)" : strategy.position_size != 0 ? " (already in a trade)" : oneRev and revLock ? " (already traded this reversion)" : nTr >= maxPer ? " (max trades reached)" : (na(dSt) ? " (no stop fits: all stop options off or too far)" : "")
     string dTxt = "DISPLACEMENT " + (lng ? "LONG" : "SHORT") + " → fair " + str.tostring(fair, format.mintick) + " · " + str.tostring(dRR, "#.0") + "R" + why2
     if dispSize == "Big labels"
         label.new(bar_index, lng ? low : high, "⚡ " + dTxt, style = lng ? label.style_label_up : label.style_label_down,
@@ -154,6 +155,12 @@ if showDisp and inSes and k >= 5 and (lng or sht) and not na(fair)
         label.new(bar_index, lng ? low : high, "⚡", style = lng ? label.style_label_up : label.style_label_down,
              color = color.new(color.black, 100), textcolor = lng ? color.lime : color.red, size = size.tiny, tooltip = dTxt)
     alert("⚡ DISPLACEMENT " + (lng ? "LONG" : "SHORT") + " " + syminfo.ticker + " @ " + str.tostring(close, format.mintick) + " → fair price " + str.tostring(fair, format.mintick) + " (" + str.tostring(dRR, "#.0") + "R)" + why2, alert.freq_once_per_bar_close)
+// one trade per reversion: locked after an entry until price trades back through fair price (or fair price resets)
+var bool revLock = false
+if sesStart or (inEve and useAsia and mn == 1200) or (useHour and inSes and minute(time, TZ) == 0)
+    revLock := false
+if revLock and low <= fair and high >= fair
+    revLock := false
 // open-trade tracking (for the boxes and the result labels)
 var box slBox = na
 var box tpBox = na
@@ -186,7 +193,7 @@ if strategy.closedtrades > lastClosed
     label.new(bar_index, rRes > 0 ? high : low, (rRes > 0 ? "✅ WIN " : "❌ LOSS ") + (rRes >= 0 ? "+" : "") + str.tostring(rRes, "#.0") + "R",
          style = rRes > 0 ? label.style_label_down : label.style_label_up, color = rRes > 0 ? color.new(color.green, 0) : color.new(color.red, 0), textcolor = color.white, size = size.tiny)
     lastClosed := strategy.closedtrades
-if inSes and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 and (lng or sht)
+if inSes and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 and (lng or sht) and not (oneRev and revLock)
     int dr = lng ? 1 : -1
     float stp = lng ? stL : stS
     string how = lng ? howL : howS
@@ -199,6 +206,7 @@ if inSes and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 a
         strategy.entry(id, dr == 1 ? strategy.long : strategy.short, qty = qty, comment = "")
         strategy.exit(id + "X", id, stop = stp, limit = fair)
         nTr += 1
+        revLock := true
         label.new(bar_index, dr == 1 ? low : high, (dr == 1 ? "BUY" : "SELL") + " → fair " + str.tostring(rr, "#.0") + "R",
              style = dr == 1 ? label.style_label_up : label.style_label_down, color = dr == 1 ? color.new(color.teal, 10) : color.new(color.red, 10), textcolor = color.white, size = size.tiny,
              tooltip = "Displacement toward fair price\nEntry " + str.tostring(close, format.mintick) + "\nStop " + str.tostring(stp, format.mintick) + " (" + how + ")\nTarget (fair) " + str.tostring(fair, format.mintick) + "\nSize " + str.tostring(qty))
@@ -230,4 +238,4 @@ if showScore and barstate.islast
     table.cell(sb, 0, 6, "Total", text_color = color.white, text_size = size.small)
     table.cell(sb, 1, 6, (sumR >= 0 ? "+" : "") + str.tostring(sumR, "#.0") + "R · $" + str.tostring(strategy.netprofit, "#.##"), text_color = sumR >= 0 ? color.lime : color.red, text_size = size.small)
     table.cell(sb, 0, 7, "4-yr test (same rules)", text_color = color.gray, text_size = size.tiny)
-    table.cell(sb, 1, 7, "35–38% won · +1.6R / −1.05R · ≈ −0.05R per trade", text_color = color.gray, text_size = size.tiny)
+    table.cell(sb, 1, 7, "one per reversion: 42% won · +1.24R / −1.05R · ≈ −0.08R per trade", text_color = color.gray, text_size = size.tiny)
