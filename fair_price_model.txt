@@ -99,8 +99,8 @@ float cMean = ta.sma(close, mvBars)
 float cSpan = ta.highest(close, mvBars) - ta.lowest(close, mvBars)
 if inSes and useMove and k >= mvBars and cSpan <= mvBand and math.abs(cMean - fair) >= mvDist
     fair := cMean
-    fairLn := line.new(bar_index, cMean, bar_index + 1, cMean, color = color.new(color.aqua, 0), width = 2)
-    label.new(bar_index, cMean, "NEW FAIR", style = label.style_label_right, color = color.new(color.aqua, 20), textcolor = color.black, size = size.tiny)
+    fairLn := line.new(bar_index - mvBars + 1, cMean, bar_index + 1, cMean, color = color.new(color.aqua, 0), width = 2)     // drawn from where the sideways area began
+    label.new(bar_index - mvBars + 1, cMean, "NEW FAIR", style = label.style_label_right, color = color.new(color.aqua, 20), textcolor = color.black, size = size.tiny)
 if inSes and k == 4
     valid := math.abs(close - fair) <= validPts
     if not valid
