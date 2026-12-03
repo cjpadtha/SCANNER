@@ -19,7 +19,7 @@ grpR = "Rules"
 validPts = input.float(40, "Valid if minute-5 close within (pts) of the open", minval = 1, group = grpR)
 dispRule = input.string("Cole: bigger body than previous + closes past its wick", "Displacement candle rule", options = ["Cole: bigger body than previous + closes past its wick", "Strong: body ≥ K × average body"], group = grpR)
 kBody    = input.float(3.0, "Displacement: body ≥ K × average body (last 20)", minval = 1, step = 0.5, group = grpR)
-minAway  = input.float(3, "Price at least this far from fair price (pts)", minval = 0, group = grpR)
+minAway  = input.float(25, "Entry must be at least this far from fair price (pts)", minval = 0, group = grpR)
 minR     = input.float(1.0, "Take-profit must be ≥ this many R (1 = allow 1:1)", minval = 1.0, step = 0.1, group = grpR)
 grpX = "Stop loss (each step can be turned off)"
 useSwing = input.bool(true, "1) Stop below the swing low / above the swing high", group = grpX)
@@ -240,4 +240,4 @@ if showScore and barstate.islast
     table.cell(sb, 0, 6, "Total", text_color = color.white, text_size = size.small)
     table.cell(sb, 1, 6, (sumR >= 0 ? "+" : "") + str.tostring(sumR, "#.0") + "R · $" + str.tostring(strategy.netprofit, "#.##"), text_color = sumR >= 0 ? color.lime : color.red, text_size = size.small)
     table.cell(sb, 0, 7, "4-yr test", text_color = color.gray, text_size = size.tiny)
-    table.cell(sb, 1, 7, "42% won · −0.08R/trade", text_color = color.gray, text_size = size.tiny)
+    table.cell(sb, 1, 7, "≥25 pts, 1/reversion: ≈ +0.02–0.04R/trade", text_color = color.gray, text_size = size.tiny)
