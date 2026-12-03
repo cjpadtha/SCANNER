@@ -48,6 +48,9 @@ grpZ = "Size"
 riskUsd  = input.float(250, "Risk per trade ($) — use 1–2 on the $10 Vest account", minval = 1, group = grpZ)
 maxQty   = input.float(50, "Max size", minval = 0.001, group = grpZ)
 showScore = input.bool(true, "Scoreboard", group = grpZ)
+scFrom    = input.time(timestamp("2026-11-01T00:00:00-05:00"), "Scoreboard: count trades FROM", group = grpZ)
+scTo      = input.time(timestamp("2030-12-31T00:00:00-05:00"), "Scoreboard: count trades TO", group = grpZ)
+scHours   = input.session("0000-0000", "Scoreboard: only trades entered between these hours (ET; 0000-0000 = all day)", group = grpZ)
 scorePos  = input.string("Bottom left", "Scoreboard position", options = ["Bottom left", "Top left", "Bottom right", "Top right", "Middle right"], group = grpZ)
 boxText   = input.bool(false, "Show SL / TP prices on the boxes (hover the BUY/SELL tag for them anyway)", group = grpZ)
 showDisp  = input.bool(true, "Mark EVERY displacement candle toward fair price (alert on each)", group = grpZ)
@@ -180,6 +183,7 @@ var float sumPlanRR = 0.0
 var int nW = 0
 var int nL = 0
 var int lastClosed = 0
+var bool tCount = true
 if (strategy.position_size != 0 or strategy.opentrades > 0) and not na(slBox)
     box.set_right(slBox, bar_index)
     box.set_right(tpBox, bar_index)
@@ -192,14 +196,15 @@ if strategy.closedtrades > lastClosed
     float rRes = na(tRisk) or tRisk == 0 ? 0.0 : (px - tEntry) * tDir / tRisk
     if rRes <= 0 and retryAfterStop
         revLock := false                       // reversion failed (stop hit first) → the same reversion can be traded again
-    sumR += rRes
-    sumPlanRR += nz(tPlanRR)
-    if rRes > 0
-        nW += 1
-        sumWinR += rRes
-    else
-        nL += 1
-        sumLossR += rRes
+    if tCount
+        sumR += rRes
+        sumPlanRR += nz(tPlanRR)
+        if rRes > 0
+            nW += 1
+            sumWinR += rRes
+        else
+            nL += 1
+            sumLossR += rRes
     label.new(bar_index, rRes > 0 ? high : low, (rRes > 0 ? "✅ WIN " : "❌ LOSS ") + (rRes >= 0 ? "+" : "") + str.tostring(rRes, "#.0") + "R",
          style = rRes > 0 ? label.style_label_down : label.style_label_up, color = rRes > 0 ? color.new(color.green, 0) : color.new(color.red, 0), textcolor = color.white, size = size.small)
     lastClosed := strategy.closedtrades
@@ -230,6 +235,7 @@ if inSes and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 a
         tRisk := risk
         tDir := dr
         tPlanRR := rr
+        tCount := time >= scFrom and time <= scTo and (scHours == "0000-0000" or not na(time(timeframe.period, scHours, TZ)))
         alert("Fair price " + (dr == 1 ? "LONG" : "SHORT") + " @ " + str.tostring(close, format.mintick) + " stop " + str.tostring(stp, format.mintick) + " target " + str.tostring(fair, format.mintick) + " (" + str.tostring(rr, "#.0") + "R)", alert.freq_once_per_bar_close)
 if strategy.position_size != 0 and not inSes
     strategy.close_all(comment = "session end")
@@ -237,7 +243,7 @@ if strategy.position_size != 0 and not inSes
 var table sb = table.new(scorePos == "Bottom left" ? position.bottom_left : scorePos == "Top left" ? position.top_left : scorePos == "Bottom right" ? position.bottom_right : scorePos == "Top right" ? position.top_right : position.middle_right, 2, 8, bgcolor = color.new(color.black, 15), border_width = 1)
 if showScore and barstate.islast
     int n = nW + nL
-    table.cell(sb, 0, 0, "Fair Price scoreboard", text_color = color.fuchsia, text_size = size.small)
+    table.cell(sb, 0, 0, "Fair Price scoreboard " + str.format_time(scFrom, "MMM d", TZ) + (scTo < timenow ? " – " + str.format_time(scTo, "MMM d", TZ) : " →") + (scHours == "0000-0000" ? "" : " · " + scHours), text_color = color.fuchsia, text_size = size.small)
     table.cell(sb, 1, 0, strategy.position_size != 0 ? "1 trade open" : "", text_color = color.gray, text_size = size.small)
     table.cell(sb, 0, 1, "Trades closed", text_color = color.white, text_size = size.small)
     table.cell(sb, 1, 1, str.tostring(n), text_color = color.white, text_size = size.small)
@@ -250,7 +256,7 @@ if showScore and barstate.islast
     table.cell(sb, 0, 5, "Avg per trade", text_color = color.white, text_size = size.small)
     table.cell(sb, 1, 5, n > 0 ? (sumR >= 0 ? "+" : "") + str.tostring(sumR / n, "#.00") + "R" : "—", text_color = sumR >= 0 ? color.lime : color.red, text_size = size.small)
     table.cell(sb, 0, 6, "Total", text_color = color.white, text_size = size.small)
-    table.cell(sb, 1, 6, (sumR >= 0 ? "+" : "") + str.tostring(sumR, "#.0") + "R · $" + str.tostring(strategy.netprofit, "#.##"), text_color = sumR >= 0 ? color.lime : color.red, text_size = size.small)
+    table.cell(sb, 1, 6, (sumR >= 0 ? "+" : "") + str.tostring(sumR, "#.0") + "R", text_color = sumR >= 0 ? color.lime : color.red, text_size = size.small)
     table.cell(sb, 0, 7, "4-yr test", text_color = color.gray, text_size = size.tiny)
     table.cell(sb, 1, 7, "day: +0.05R/trade, + in all 3 periods", text_color = color.gray, text_size = size.tiny)
 
