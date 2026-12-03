@@ -115,7 +115,7 @@ plot(showDY and isRth ? dL : na, "Day low", color.gray, 1, plot.style_stepline)
 var array<label> lbs = array.new<label>()
 f_tag(float y, string txt, color col, bool on) =>
     if on and not na(y)
-        array.push(lbs, label.new(bar_index + 3, y, txt, style = label.style_label_left, color = color.new(color.black, 100), textcolor = col, size = size.tiny))
+        array.push(lbs, label.new(bar_index + 4, y, txt + " " + str.tostring(y, format.mintick), style = label.style_label_left, color = col, textcolor = color.white, size = size.small))
 if barstate.islast
     for lb in lbs
         label.delete(lb)
@@ -172,3 +172,18 @@ if doTrade and sDir != 0 and strategy.position_size == 0 and hhmm >= tStart and 
         strategy.exit(id + "X", id, stop = stp, limit = tp)
 if strategy.position_size != 0 and isRth and mn >= 955
     strategy.close_all(comment = "15:55")
+
+// ── colour key (top right) so every line is named on screen
+showKey = input.bool(true, "Show colour key", group = grpL)
+var table key = table.new(position.top_right, 2, 7, bgcolor = color.new(color.black, 20), border_width = 1)
+f_key(int r, color c, string t) =>
+    table.cell(key, 0, r, "━━", text_color = c, text_size = size.small)
+    table.cell(key, 1, r, t, text_color = color.white, text_size = size.small, text_halign = text.align_left)
+if showKey and barstate.islast
+    f_key(0, color.orange, "OR15 high / low (9:30-9:45)")
+    f_key(1, color.red, "PDH: prior day high")
+    f_key(2, color.green, "PDL: prior day low")
+    f_key(3, color.purple, "Overnight high / low (6PM-9:30)")
+    f_key(4, color.teal, "Asia high / low (8PM-12AM)")
+    f_key(5, color.blue, "London high / low (2-5AM)")
+    f_key(6, color.gray, "Today's high / low")
