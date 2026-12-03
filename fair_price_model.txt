@@ -37,6 +37,7 @@ maxPer   = input.int(10, "Max trades per session", minval = 1, group = grpR)
 skipList = input.text_area("", "Skip these trades (one per line or comma: YYYY-MM-DD HH:MM, chart time ET) — the reversion stays open for the next one", group = grpR)
 tpFollow = input.bool(true, "Open trade's take-profit moves to the NEW fair price when fair price changes", group = grpR)
 oneRev   = input.bool(true, "Only ONE trade per reversion (next trade only after price touches fair price again)", group = grpR)
+maxLossDir = input.int(2, "Stop trading a direction after this many LOSSES IN A ROW in that direction (0 = off)", minval = 0, group = grpR)
 retryAfterStop = input.bool(true, "…but if that trade is STOPPED OUT, allow another trade in the same reversion", group = grpR)
 grpM = "Fair price moves (Cole)"
 useMove  = input.bool(true, "Fair price moves when price settles at a new level", group = grpM)
@@ -163,6 +164,14 @@ bool bigger = body > math.abs(close[1] - open[1]) and body >= prevMult * math.ab
 bool lng = close > open and close < fair - minAway and (cole ? (bigger and close > high[1]) : (big and (close - low) / rng >= 0.75))
 bool sht = close < open and close > fair + minAway and (cole ? (bigger and close < low[1]) : (big and (high - close) / rng >= 0.75))
 // one trade per reversion: locked after an entry until price trades back through fair price (or fair price resets)
+// losing streak per direction (trend guard): after maxLossDir losses in a row the same way, that direction pauses
+var int lossL = 0
+var int lossS = 0
+if sesStart or (not na(fair) and low <= fair and high >= fair) or fair != fair[1]
+    lossL := 0
+    lossS := 0
+bool blockL = maxLossDir > 0 and lossL >= maxLossDir
+bool blockS = maxLossDir > 0 and lossS >= maxLossDir
 var bool revLock = false
 if sesStart or (inEve and useAsia and mn == 1200) or (useHour and inSes and minute(time, TZ) == 0) or myFair or (manActive and not manActive[1]) or (manActive[1] and not manActive)
     revLock := false
@@ -211,7 +220,7 @@ if showDisp and inSes and tradeOK and k >= 5 and (lng or sht) and not na(fair)
     float dSt = lng ? stL : stS
     float dRisk = na(dSt) ? na : math.abs(close - dSt)
     float dRR = dRisk > 0 ? math.abs(fair - close) / dRisk : na
-    string why2 = not valid ? " (fair price not valid)" : strategy.position_size != 0 ? " (already in a trade)" : oneRev and revLock ? " (already traded this reversion)" : nTr >= maxPer ? " (max trades reached)" : (na(dSt) ? " (no stop fits: all stop options off or too far)" : "")
+    string why2 = not valid ? " (fair price not valid)" : strategy.position_size != 0 ? " (already in a trade)" : oneRev and revLock ? " (already traded this reversion)" : (lng and blockL) or (sht and blockS) ? " (paused: " + str.tostring(maxLossDir) + " losses in a row this way)" : nTr >= maxPer ? " (max trades reached)" : (na(dSt) ? " (no stop fits: all stop options off or too far)" : "")
     string dTxt = "DISPLACEMENT " + (lng ? "LONG" : "SHORT") + " → fair " + str.tostring(fair, format.mintick) + " · " + str.tostring(dRR, "#.0") + "R" + why2
     if dispSize == "Big labels"
         label.new(bar_index, lng ? low : high, "⚡ " + dTxt, style = lng ? label.style_label_up : label.style_label_down,
@@ -254,6 +263,14 @@ if strategy.closedtrades > lastClosed
     int t = strategy.closedtrades - 1
     float px = strategy.closedtrades.exit_price(t)
     float rRes = na(tRisk) or tRisk == 0 ? 0.0 : (px - tEntry) * tDir / tRisk
+    if rRes <= 0
+        if tDir == 1
+            lossL += 1
+        else
+            lossS += 1
+    else
+        lossL := 0
+        lossS := 0
     if rRes <= 0 and retryAfterStop
         revLock := false                       // reversion failed (stop hit first) → the same reversion can be traded again
     if tCount
@@ -270,9 +287,9 @@ if strategy.closedtrades > lastClosed
     lastClosed := strategy.closedtrades
 string barKey = str.format_time(time, "yyyy-MM-dd HH:mm", TZ)
 bool skipThis = str.length(skipList) > 0 and str.contains(skipList, barKey)
-if inSes and tradeOK and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 and (lng or sht) and not (oneRev and revLock) and skipThis
+if inSes and tradeOK and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 and (lng or sht) and not (oneRev and revLock) and not (lng and blockL) and not (sht and blockS) and skipThis
     label.new(bar_index, lng ? low : high, "SKIPPED (you)", style = lng ? label.style_label_up : label.style_label_down, color = color.new(color.gray, 20), textcolor = color.white, size = size.tiny)
-if inSes and tradeOK and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 and (lng or sht) and not (oneRev and revLock) and not skipThis
+if inSes and tradeOK and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 and (lng or sht) and not (oneRev and revLock) and not (lng and blockL) and not (sht and blockS) and not skipThis
     int dr = lng ? 1 : -1
     float stp = lng ? stL : stS
     string how = lng ? howL : howS
