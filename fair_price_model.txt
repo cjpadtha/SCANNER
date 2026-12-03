@@ -28,6 +28,8 @@ mvBars   = input.int(15, "…after this many minutes of sideways trading", minva
 mvBand   = input.float(15, "…with all closes within (pts)", minval = 1, group = grpM)
 mvDist   = input.float(30, "…at least this far from the current fair price (pts)", minval = 5, group = grpM)
 useAsia  = input.bool(true, "Reset fair price at 20:00 (Asia open)", group = grpM)
+useHour  = input.bool(false, "Fair price = every hour's open (resets at :00 each hour)", group = grpM)
+hourValid = input.bool(true, "…hourly fair price needs the 5th minute within the valid distance too", group = grpM)
 grpZ = "Size"
 riskUsd  = input.float(250, "Risk per trade ($) — use 1–2 on the $10 Vest account", minval = 1, group = grpZ)
 maxQty   = input.float(50, "Max size", minval = 0.001, group = grpZ)
@@ -56,6 +58,16 @@ if inSes and not na(fairLn)
     line.set_x2(fairLn, bar_index)
 int k = na(sesBar) ? 0 : bar_index - sesBar
 // Asia open (20:00) resets fair price in the evening session
+// hourly fair price (option): each hour's open becomes fair price
+var int hourBar = na
+if useHour and inSes and minute(time, TZ) == 0 and not sesStart
+    fair := open
+    hourBar := bar_index
+    valid := not hourValid
+    fairLn := line.new(bar_index, open, bar_index + 1, open, color = color.new(color.orange, 0), width = 2)
+    label.new(bar_index, open, str.tostring(hour(time, TZ) > 12 ? hour(time, TZ) - 12 : hour(time, TZ)) + ":00 FAIR", style = label.style_label_right, color = color.new(color.orange, 20), textcolor = color.black, size = size.tiny)
+if useHour and hourValid and inSes and not na(hourBar) and bar_index - hourBar == 4
+    valid := math.abs(close - fair) <= validPts
 if inEve and useAsia and mn == 1200
     fair := open
     fairLn := line.new(bar_index, open, bar_index + 1, open, color = color.new(color.yellow, 0), width = 2)
