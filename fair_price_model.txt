@@ -14,8 +14,9 @@ strategy("Fair Price Reversion", "FAIR PRICE", overlay = true, max_bars_back = 5
      margin_long = 5, margin_short = 5, max_boxes_count = 500)
 
 grpS = "Sessions"
-useDay = input.bool(true, "Day session 09:30-16:00 (fair price = 09:30 open)", group = grpS)
-useEve = input.bool(true, "Evening session 18:00-21:30 (fair price = 18:00 open)", group = grpS)
+hoursMode = input.string("Regular + evening (9:30 AM–4 PM, 6–9:30 PM)", "Trade during", options = ["Regular hours only (9:30 AM–4 PM)", "Regular + evening (9:30 AM–4 PM, 6–9:30 PM)", "Evening only (6–9:30 PM)", "Overnight only (6 PM–9:30 AM)", "All hours (regular + overnight)", "Custom hours (below)"], group = grpS)
+customSess = input.session("1800-0930", "Custom hours (ET)", group = grpS)
+lookback = input.string("All loaded history", "Show trades from", options = ["All loaded history", "Today only", "Past 24 hours", "Past 48 hours", "Past week"], group = grpS)
 grpR = "Rules"
 validPts = input.float(40, "Valid if minute-5 close within (pts) of the open", minval = 1, group = grpR)
 dispRule = input.string("Cole: bigger body than previous + closes past its wick", "Displacement candle rule", options = ["Cole: bigger body than previous + closes past its wick", "Strong: body ≥ K × average body"], group = grpR)
@@ -65,10 +66,23 @@ dispSize  = input.string("Small ⚡ (hover for details)", "Displacement marks", 
 
 string TZ = "America/New_York"
 int mn = hour(time, TZ) * 60 + minute(time, TZ)
-bool inDay = useDay and mn >= 570 and mn < 960
-bool inEve = useEve and mn >= 1080 and mn < 1290 and dayofweek(time, TZ) != dayofweek.friday
-bool inSes = inDay or inEve
-bool sesStart = (useDay and mn == 570) or (useEve and mn == 1080 and dayofweek(time, TZ) != dayofweek.friday)
+// fair-price sessions (always tracked): DAY 09:30-16:00 (fair = 09:30 open) and NIGHT 18:00-09:30 (fair = 18:00 open, 20:00 Asia reset)
+bool inDay = mn >= 570 and mn < 960
+bool inNight = mn >= 1080 or mn < 570
+bool inEve = inNight and mn >= 1080
+bool inSes = inDay or inNight
+bool sesStart = mn == 570 or (mn == 1080 and not (mn[1] >= 1080))
+// where trades are ALLOWED (your choice)
+bool hrsOK = hoursMode == "Regular hours only (9:30 AM–4 PM)" ? inDay :
+     hoursMode == "Regular + evening (9:30 AM–4 PM, 6–9:30 PM)" ? (inDay or (mn >= 1080 and mn < 1290)) :
+     hoursMode == "Evening only (6–9:30 PM)" ? (mn >= 1080 and mn < 1290) :
+     hoursMode == "Overnight only (6 PM–9:30 AM)" ? inNight :
+     hoursMode == "All hours (regular + overnight)" ? inSes :
+     not na(time(timeframe.period, customSess, TZ))
+int dayStart = timestamp(TZ, year(timenow, TZ), month(timenow, TZ), dayofmonth(timenow, TZ), 0, 0)
+int lookFrom = lookback == "Today only" ? dayStart : lookback == "Past 24 hours" ? timenow - 86400000 : lookback == "Past 48 hours" ? timenow - 2 * 86400000 : lookback == "Past week" ? timenow - 7 * 86400000 : 0
+bool lookOK = time >= lookFrom
+bool tradeOK = hrsOK and lookOK
 
 var float fair = na
 var bool valid = false
@@ -191,7 +205,7 @@ f_stop(int dr) =>
 [stS, howS] = f_stop(-1)
 
 // every displacement candle toward fair price: label on the candle + alert at the candle close (even when no trade is taken)
-if showDisp and inSes and k >= 5 and (lng or sht) and not na(fair)
+if showDisp and inSes and tradeOK and k >= 5 and (lng or sht) and not na(fair)
     float dSt = lng ? stL : stS
     float dRisk = na(dSt) ? na : math.abs(close - dSt)
     float dRR = dRisk > 0 ? math.abs(fair - close) / dRisk : na
@@ -254,9 +268,9 @@ if strategy.closedtrades > lastClosed
     lastClosed := strategy.closedtrades
 string barKey = str.format_time(time, "yyyy-MM-dd HH:mm", TZ)
 bool skipThis = str.length(skipList) > 0 and str.contains(skipList, barKey)
-if inSes and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 and (lng or sht) and not (oneRev and revLock) and skipThis
+if inSes and tradeOK and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 and (lng or sht) and not (oneRev and revLock) and skipThis
     label.new(bar_index, lng ? low : high, "SKIPPED (you)", style = lng ? label.style_label_up : label.style_label_down, color = color.new(color.gray, 20), textcolor = color.white, size = size.tiny)
-if inSes and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 and (lng or sht) and not (oneRev and revLock) and not skipThis
+if inSes and tradeOK and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 and (lng or sht) and not (oneRev and revLock) and not skipThis
     int dr = lng ? 1 : -1
     float stp = lng ? stL : stS
     string how = lng ? howL : howS
@@ -284,7 +298,7 @@ if inSes and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 a
         tId := id
         tCount := time >= scFrom and time <= scTo and (scHours == "0000-0000" or not na(time(timeframe.period, scHours, TZ)))
         alert("Fair price " + (dr == 1 ? "LONG" : "SHORT") + " @ " + str.tostring(close, format.mintick) + " stop " + str.tostring(stp, format.mintick) + " target " + str.tostring(fair, format.mintick) + " (" + str.tostring(rr, "#.0") + "R)", alert.freq_once_per_bar_close)
-if strategy.position_size != 0 and not inSes
+if strategy.position_size != 0 and (not inSes or sesStart)
     strategy.close_all(comment = "session end")
 
 var table sb = table.new(scorePos == "Bottom left" ? position.bottom_left : scorePos == "Top left" ? position.top_left : scorePos == "Bottom right" ? position.bottom_right : scorePos == "Top right" ? position.top_right : position.middle_right, 2, 8, bgcolor = color.new(color.black, 15), border_width = 1)
@@ -308,7 +322,7 @@ if showScore and barstate.islast
     table.cell(sb, 1, 7, "day: +0.05R/trade, + in all 3 periods", text_color = color.gray, text_size = size.tiny)
 
 // ⚡ marks as plotted shapes (no 500-label limit, so every past day keeps its marks)
-bool dispOn = showDisp and dispSize == "Small ⚡ (hover for details)" and inSes and k >= 5 and not na(fair)
+bool dispOn = showDisp and dispSize == "Small ⚡ (hover for details)" and inSes and tradeOK and k >= 5 and not na(fair)
 plotshape(dispOn and lng, "Displacement long", shape.triangleup, location.belowbar, color.new(color.lime, 0), text = "⚡", textcolor = color.lime, size = size.tiny)
 plotshape(dispOn and sht, "Displacement short", shape.triangledown, location.abovebar, color.new(color.red, 0), text = "⚡", textcolor = color.red, size = size.tiny)
 
