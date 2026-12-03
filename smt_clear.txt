@@ -1,0 +1,142 @@
+//@version=6
+// SMT divergence (NQ vs ES), with CLEAR and minor signals. Built from TFlab's "SMT Divergence ICT 01" logic:
+// a swing high/low with n bars each side on this chart, the last two swings less than 30 bars apart, and this chart
+// and the second symbol disagreeing (one makes a new high/low, the other doesn't).
+// New: each SMT is graded. CLEAR = big label, the rest = small dots or labels (or hidden). Every threshold is an input.
+// Marks are plotshapes, so old ones never disappear (no 500-label limit). One mark per divergence, not one per bar.
+// Test (1 month NQ/ES 1m, n=3, SL beyond the swing, TP 2R): pullback ≥ 2 ATR and gap ≥ 0.1 ATR made about +0.10R per trade,
+// while the rest made about −0.05R. That is one month only, so use it as confluence, not as a standalone setup.
+indicator("SMT Divergence: clear vs minor", shorttitle="SMT clear", overlay=false, max_bars_back=5000, max_lines_count=500)
+
+sym    = input.symbol("CME_MINI:ES1!", "Second symbol (compare with)")
+n      = input.int(3, "Fractal period (bars each side of a swing)", minval=1)
+maxGap = input.int(30, "Max bars between the two swings", minval=5)
+
+gC      = "What counts as a CLEAR SMT"
+pullMin = input.float(2.0, "Swings clearly separate: pullback between them ≥ × ATR", minval=0, step=0.25, group=gC,
+     tooltip="How far price pulled back between the two highs (or lows). Small = the two swings are basically one wiggle. 2 ATR ≈ a visible double top/bottom. Set 0 to ignore.")
+gapMin  = input.float(0.1, "Real gap: both markets' difference ≥ × ATR", minval=0, step=0.05, group=gC,
+     tooltip="Blocks tick-sized divergences (e.g. ES only 0.25 pt short of its old high). Both the market that broke and the one that failed must differ by at least this. Set 0 to ignore.")
+ties    = input.bool(false, "Count equal highs/lows as a divergence", group=gC,
+     tooltip="Original script: equal highs (ES exactly matches its old high) are NOT an SMT. Turn on to count them. With a gap above 0 they will show as minor SMTs.")
+atrLen  = input.int(55, "ATR length", minval=5, group=gC)
+
+gS        = "Display"
+showClear = input.bool(true, "Show CLEAR SMTs (big labels)", group=gS)
+minorMode = input.string("Small dots", "Other SMTs", options=["Small dots", "Small labels", "Hide"], group=gS)
+lnClear   = input.bool(true, "Dashed line on CLEAR SMTs", group=gS)
+lnMinor   = input.bool(false, "Dashed line on other SMTs", group=gS)
+showPane  = input.bool(true, "Second symbol candles in the lower pane", group=gS)
+showKey   = input.bool(true, "Small key (bottom-right)", group=gS)
+cBull     = input.color(color.new(color.green, 0), "Bullish colour", group=gS)
+cBear     = input.color(color.new(color.red, 0), "Bearish colour", group=gS)
+
+[eo, eh, el, ec, ea] = request.security(sym, timeframe.period, [open, high, low, close, ta.atr(atrLen)])
+a = ta.atr(atrLen)
+
+upP = not na(ta.pivothigh(high, n, n))
+dnP = not na(ta.pivotlow(low, n, n))
+
+// dN / dE > 0 means that market made a new extreme (higher high or lower low)
+isDiv(float dN, float dE) =>
+    ties ? ((dN > 0 and dE <= 0) or (dE > 0 and dN <= 0)) : ((dN > 0 and dE < 0) or (dE > 0 and dN < 0))
+
+// ---------- bearish (-SMT) at swing highs ----------
+var float pH  = na
+var float pHe = na
+var int   pHb = na
+bearClear = false
+bearMinor = false
+if upP
+    cH  = high[n]
+    cHe = eh[n]
+    cHb = bar_index - n
+    if not na(pHb) and cHb - pHb < maxGap and a > 0 and ea > 0
+        dN = cH - pH
+        dE = cHe - pHe
+        if isDiv(dN, dE)
+            lo = low[n]
+            for i = n to bar_index - pHb
+                lo := math.min(lo, low[i])
+            brk  = math.max(dN / a, dE / ea)
+            fail = -math.min(dN / a, dE / ea)
+            pull = (cH - lo) / a
+            isClear = brk >= gapMin and fail >= gapMin and pull >= pullMin
+            bearClear := isClear
+            bearMinor := not isClear
+            if (isClear and lnClear and showClear) or (not isClear and lnMinor and minorMode != "Hide")
+                line.new(pHb, pH, cHb, cH, color=isClear ? cBear : color.new(cBear, 60), style=line.style_dashed, width=isClear ? 2 : 1, force_overlay=true)
+                if showPane
+                    line.new(pHb, pHe, cHb, cHe, color=isClear ? cBear : color.new(cBear, 60), style=line.style_dashed, width=isClear ? 2 : 1)
+    pH  := cH
+    pHe := cHe
+    pHb := cHb
+
+// ---------- bullish (+SMT) at swing lows ----------
+var float pL  = na
+var float pLe = na
+var int   pLb = na
+bullClear = false
+bullMinor = false
+if dnP
+    cL  = low[n]
+    cLe = el[n]
+    cLb = bar_index - n
+    if not na(pLb) and cLb - pLb < maxGap and a > 0 and ea > 0
+        dN = pL - cL
+        dE = pLe - cLe
+        if isDiv(dN, dE)
+            hi = high[n]
+            for i = n to bar_index - pLb
+                hi := math.max(hi, high[i])
+            brk  = math.max(dN / a, dE / ea)
+            fail = -math.min(dN / a, dE / ea)
+            pull = (hi - cL) / a
+            isClear = brk >= gapMin and fail >= gapMin and pull >= pullMin
+            bullClear := isClear
+            bullMinor := not isClear
+            if (isClear and lnClear and showClear) or (not isClear and lnMinor and minorMode != "Hide")
+                line.new(pLb, pL, cLb, cL, color=isClear ? cBull : color.new(cBull, 60), style=line.style_dashed, width=isClear ? 2 : 1, force_overlay=true)
+                if showPane
+                    line.new(pLb, pLe, cLb, cLe, color=isClear ? cBull : color.new(cBull, 60), style=line.style_dashed, width=isClear ? 2 : 1)
+    pL  := cL
+    pLe := cLe
+    pLb := cLb
+
+// ---------- marks (drawn back on the swing candle; they appear n bars after it) ----------
+off   = a * 0.25
+offE  = ea * 0.25
+dots  = minorMode == "Small dots"
+smLbl = minorMode == "Small labels"
+
+// main chart
+plotshape(showClear and bearClear ? high[n] + off : na, "CLEAR -SMT", shape.labeldown, location.absolute, cBear, offset=-n, text="-SMT", textcolor=color.white, size=size.small, force_overlay=true)
+plotshape(showClear and bullClear ? low[n] - off : na, "CLEAR +SMT", shape.labelup, location.absolute, cBull, offset=-n, text="+SMT", textcolor=color.white, size=size.small, force_overlay=true)
+plotshape(dots and bearMinor ? high[n] + off : na, "minor -SMT dot", shape.circle, location.absolute, color.new(cBear, 30), offset=-n, size=size.tiny, force_overlay=true)
+plotshape(dots and bullMinor ? low[n] - off : na, "minor +SMT dot", shape.circle, location.absolute, color.new(cBull, 30), offset=-n, size=size.tiny, force_overlay=true)
+plotshape(smLbl and bearMinor ? high[n] + off : na, "minor -SMT label", shape.labeldown, location.absolute, color.new(cBear, 55), offset=-n, text="-smt", textcolor=color.white, size=size.tiny, force_overlay=true)
+plotshape(smLbl and bullMinor ? low[n] - off : na, "minor +SMT label", shape.labelup, location.absolute, color.new(cBull, 55), offset=-n, text="+smt", textcolor=color.white, size=size.tiny, force_overlay=true)
+
+// lower pane (second symbol)
+plotcandle(showPane ? eo : na, showPane ? eh : na, showPane ? el : na, showPane ? ec : na, "Second symbol",
+     color=ec >= eo ? #089981 : #f23645, wickcolor=ec >= eo ? #089981 : #f23645, bordercolor=ec >= eo ? #089981 : #f23645)
+plotshape(showPane and showClear and bearClear ? eh[n] + offE : na, "pane CLEAR -SMT", shape.labeldown, location.absolute, cBear, offset=-n, text="-SMT", textcolor=color.white, size=size.small)
+plotshape(showPane and showClear and bullClear ? el[n] - offE : na, "pane CLEAR +SMT", shape.labelup, location.absolute, cBull, offset=-n, text="+SMT", textcolor=color.white, size=size.small)
+plotshape(showPane and dots and bearMinor ? eh[n] + offE : na, "pane minor -SMT", shape.circle, location.absolute, color.new(cBear, 30), offset=-n, size=size.tiny)
+plotshape(showPane and dots and bullMinor ? el[n] - offE : na, "pane minor +SMT", shape.circle, location.absolute, color.new(cBull, 30), offset=-n, size=size.tiny)
+plotshape(showPane and smLbl and bearMinor ? eh[n] + offE : na, "pane minor -SMT label", shape.labeldown, location.absolute, color.new(cBear, 55), offset=-n, text="-smt", textcolor=color.white, size=size.tiny)
+plotshape(showPane and smLbl and bullMinor ? el[n] - offE : na, "pane minor +SMT label", shape.labelup, location.absolute, color.new(cBull, 55), offset=-n, text="+smt", textcolor=color.white, size=size.tiny)
+
+// key
+var table key = table.new(position.bottom_right, 1, 1)
+if showKey and barstate.islast
+    table.cell(key, 0, 0, "SMT  big = clear (pullback ≥ " + str.tostring(pullMin) + " ATR, gap ≥ " + str.tostring(gapMin) + " ATR) · " +
+         (minorMode == "Hide" ? "minor hidden" : "small = minor"), text_color=color.gray, text_size=size.tiny)
+
+// alerts (CLEAR only; they fire when the label appears, n bars after the swing)
+alertcondition(bullClear, "CLEAR +SMT", "CLEAR bullish SMT on {{ticker}}")
+alertcondition(bearClear, "CLEAR -SMT", "CLEAR bearish SMT on {{ticker}}")
+if bullClear
+    alert("CLEAR +SMT (bullish) on " + syminfo.ticker, alert.freq_once_per_bar_close)
+if bearClear
+    alert("CLEAR -SMT (bearish) on " + syminfo.ticker, alert.freq_once_per_bar_close)
