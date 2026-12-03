@@ -13,6 +13,7 @@ strategy("Fair Price Reversion", "FAIR PRICE", overlay = true, max_bars_back = 5
      commission_type = strategy.commission.cash_per_contract, commission_value = 1, process_orders_on_close = true,
      margin_long = 5, margin_short = 5, max_boxes_count = 500)
 
+tradesOn = input.bool(true, "TRADES ON (untick = show fair price + ⚡ only, no trades)")
 grpS = "Sessions"
 hoursMode = input.string("Regular + evening (9:30 AM–4 PM, 6–9:30 PM)", "Trade during", options = ["Regular hours only (9:30 AM–4 PM)", "Regular + evening (9:30 AM–4 PM, 6–9:30 PM)", "Evening only (6–9:30 PM)", "Overnight only (6 PM–9:30 AM)", "All hours (regular + overnight)", "Custom hours (below)"], group = grpS)
 customSess = input.session("1800-0930", "Custom hours (ET)", group = grpS)
@@ -287,9 +288,9 @@ if strategy.closedtrades > lastClosed
     lastClosed := strategy.closedtrades
 string barKey = str.format_time(time, "yyyy-MM-dd HH:mm", TZ)
 bool skipThis = str.length(skipList) > 0 and str.contains(skipList, barKey)
-if inSes and tradeOK and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 and (lng or sht) and not (oneRev and revLock) and not (lng and blockL) and not (sht and blockS) and skipThis
+if tradesOn and inSes and tradeOK and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 and (lng or sht) and not (oneRev and revLock) and not (lng and blockL) and not (sht and blockS) and skipThis
     label.new(bar_index, lng ? low : high, "SKIPPED (you)", style = lng ? label.style_label_up : label.style_label_down, color = color.new(color.gray, 20), textcolor = color.white, size = size.tiny)
-if inSes and tradeOK and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 and (lng or sht) and not (oneRev and revLock) and not (lng and blockL) and not (sht and blockS) and not skipThis
+if tradesOn and inSes and tradeOK and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 and (lng or sht) and not (oneRev and revLock) and not (lng and blockL) and not (sht and blockS) and not skipThis
     int dr = lng ? 1 : -1
     float stp = lng ? stL : stS
     string how = lng ? howL : howS
