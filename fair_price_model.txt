@@ -34,6 +34,7 @@ useCandle = input.bool(false, "Instead: stop just beyond the displacement candle
 buf      = input.float(2, "Stop buffer beyond the candle (pts)", minval = 0, group = grpR)
 maxPer   = input.int(10, "Max trades per session", minval = 1, group = grpR)
 skipList = input.text_area("", "Skip these trades (one per line or comma: YYYY-MM-DD HH:MM, chart time ET) — the reversion stays open for the next one", group = grpR)
+tpFollow = input.bool(true, "Open trade's take-profit moves to the NEW fair price when fair price changes", group = grpR)
 oneRev   = input.bool(true, "Only ONE trade per reversion (next trade only after price touches fair price again)", group = grpR)
 retryAfterStop = input.bool(true, "…but if that trade is STOPPED OUT, allow another trade in the same reversion", group = grpR)
 grpM = "Fair price moves (Cole)"
@@ -183,10 +184,21 @@ var float sumPlanRR = 0.0
 var int nW = 0
 var int nL = 0
 var int lastClosed = 0
+var float tStop = na
+var float tTarget = na
+var string tId = ""
 var bool tCount = true
 if (strategy.position_size != 0 or strategy.opentrades > 0) and not na(slBox)
     box.set_right(slBox, bar_index)
     box.set_right(tpBox, bar_index)
+// fair price changed while a trade is open → move its take-profit to the new fair price (only if that is still on the profit side)
+if tpFollow and strategy.position_size != 0 and not na(tTarget) and not na(fair) and fair != tTarget and (tDir == 1 ? fair > tEntry : fair < tEntry)
+    tTarget := fair
+    strategy.exit(tId + "X", tId, stop = tStop, limit = fair)
+    if not na(tpBox)
+        box.set_top(tpBox, math.max(tEntry, fair))
+        box.set_bottom(tpBox, math.min(tEntry, fair))
+    label.new(bar_index, fair, "TP → new fair " + str.tostring(fair, format.mintick), style = label.style_label_left, color = color.new(color.aqua, 20), textcolor = color.black, size = size.tiny)
 if strategy.closedtrades > lastClosed
     if not na(slBox)
         box.set_right(slBox, bar_index)        // boxes end exactly on the candle where the trade hit fair price (or the stop)
@@ -235,6 +247,9 @@ if inSes and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 a
         tRisk := risk
         tDir := dr
         tPlanRR := rr
+        tStop := stp
+        tTarget := fair
+        tId := id
         tCount := time >= scFrom and time <= scTo and (scHours == "0000-0000" or not na(time(timeframe.period, scHours, TZ)))
         alert("Fair price " + (dr == 1 ? "LONG" : "SHORT") + " @ " + str.tostring(close, format.mintick) + " stop " + str.tostring(stp, format.mintick) + " target " + str.tostring(fair, format.mintick) + " (" + str.tostring(rr, "#.0") + "R)", alert.freq_once_per_bar_close)
 if strategy.position_size != 0 and not inSes
