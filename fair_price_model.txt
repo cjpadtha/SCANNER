@@ -19,6 +19,7 @@ useEve = input.bool(true, "Evening session 18:00-21:30 (fair price = 18:00 open)
 grpR = "Rules"
 validPts = input.float(40, "Valid if minute-5 close within (pts) of the open", minval = 1, group = grpR)
 dispRule = input.string("Cole: bigger body than previous + closes past its wick", "Displacement candle rule", options = ["Cole: bigger body than previous + closes past its wick", "Strong: body ≥ K × average body"], group = grpR)
+avgMult  = input.float(1.2, "Displacement body must be ≥ this × the average body of the last 10 candles (0 = off)", minval = 0, step = 0.1, group = grpR)
 solidPct = input.float(50, "Displacement must be solid: body ≥ this % of the candle range (0 = off)", minval = 0, maxval = 100, group = grpR)
 kBody    = input.float(3.0, "Displacement: body ≥ K × average body (last 20)", minval = 1, step = 0.5, group = grpR)
 minAway  = input.float(20, "Entry must be at least this far from fair price (pts)", minval = 0, group = grpR)
@@ -105,7 +106,8 @@ float avgB = ta.sma(body, 20)[1]
 float rng = high - low
 bool big = rng > 0 and body >= kBody * avgB
 bool cole = str.startswith(dispRule, "Cole")
-bool bigger = body > math.abs(close[1] - open[1]) and rng > 0 and body >= solidPct / 100 * rng
+float avg10 = ta.sma(body, 10)[1]
+bool bigger = body > math.abs(close[1] - open[1]) and rng > 0 and body >= solidPct / 100 * rng and (avgMult == 0 or body >= avgMult * avg10)
 bool lng = close > open and close < fair - minAway and (cole ? (bigger and close > high[1]) : (big and (close - low) / rng >= 0.75))
 bool sht = close < open and close > fair + minAway and (cole ? (bigger and close < low[1]) : (big and (high - close) / rng >= 0.75))
 // one trade per reversion: locked after an entry until price trades back through fair price (or fair price resets)
