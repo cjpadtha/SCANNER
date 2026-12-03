@@ -39,10 +39,13 @@ oneRev   = input.bool(true, "Only ONE trade per reversion (next trade only after
 retryAfterStop = input.bool(true, "…but if that trade is STOPPED OUT, allow another trade in the same reversion", group = grpR)
 grpM = "Fair price moves (Cole)"
 useMove  = input.bool(true, "Fair price moves when price settles at a new level", group = grpM)
-mvBars   = input.int(15, "…after this many minutes of sideways trading", minval = 5, group = grpM)
-mvBand   = input.float(15, "…with all closes within (pts)", minval = 1, group = grpM)
+mvBars   = input.int(10, "…after this many minutes of sideways trading", minval = 5, group = grpM)
+mvBand   = input.float(25, "…with all closes within (pts)", minval = 1, group = grpM)
 mvDist   = input.float(30, "…at least this far from the current fair price (pts)", minval = 5, group = grpM)
 useAsia  = input.bool(true, "Reset fair price at 20:00 (Asia open)", group = grpM)
+useRecheck = input.bool(true, "Re-check fair price if price hasn't come back for a while", group = grpM)
+rcBars   = input.int(30, "…minutes without touching fair price", minval = 5, group = grpM)
+rcDist   = input.float(30, "…and still at least this far away (pts) → fair = average price of those minutes", minval = 5, group = grpM)
 useHour  = input.bool(false, "Fair price = every hour's open (resets at :00 each hour)", group = grpM)
 hourValid = input.bool(true, "…hourly fair price needs the 5th minute within the valid distance too", group = grpM)
 grpZ = "Size"
@@ -101,6 +104,16 @@ if inSes and useMove and k >= mvBars and cSpan <= mvBand and math.abs(cMean - fa
     fair := cMean
     fairLn := line.new(bar_index - mvBars + 1, cMean, bar_index + 1, cMean, color = color.new(color.aqua, 0), width = 2)     // drawn from where the sideways area began
     label.new(bar_index - mvBars + 1, cMean, "NEW FAIR", style = label.style_label_right, color = color.new(color.aqua, 20), textcolor = color.black, size = size.tiny)
+// re-check: price hasn't touched fair price for rcBars minutes and is still rcDist+ away → fair price = average close of those minutes
+var int lastTouch = na
+if sesStart or (not na(fair) and low <= fair and high >= fair)
+    lastTouch := bar_index
+float rcMean = ta.sma(close, rcBars)
+if inSes and useRecheck and not na(lastTouch) and bar_index - lastTouch >= rcBars and k >= rcBars and math.abs(close - fair) >= rcDist
+    fair := rcMean
+    lastTouch := bar_index
+    fairLn := line.new(bar_index - rcBars + 1, rcMean, bar_index + 1, rcMean, color = color.new(color.aqua, 0), width = 2)
+    label.new(bar_index - rcBars + 1, rcMean, "RE-CHECKED FAIR", style = label.style_label_right, color = color.new(color.aqua, 20), textcolor = color.black, size = size.tiny)
 if inSes and k == 4
     valid := math.abs(close - fair) <= validPts
     if not valid
