@@ -43,6 +43,7 @@ mvBars   = input.int(15, "…after this many minutes of sideways trading", minva
 mvBand   = input.float(15, "…with all closes within (pts)", minval = 1, group = grpM)
 mvDist   = input.float(30, "…at least this far from the current fair price (pts)", minval = 5, group = grpM)
 useAsia  = input.bool(true, "Reset fair price at 20:00 (Asia open)", group = grpM)
+fpMins   = input.int(60, "…your fair price lasts this many minutes, then goes back to the previous fair price (0 = until the next reset)", minval = 0, group = grpM)
 fpTimes  = input.string("", "Your own fair price times (ET, HH:MM, comma-separated, e.g. 10:30, 13:00) → fair = that candle's open", group = grpM)
 useHour  = input.bool(false, "Fair price = every hour's open (resets at :00 each hour)", group = grpM)
 hourValid = input.bool(true, "…hourly fair price needs the 5th minute within the valid distance too", group = grpM)
@@ -94,11 +95,23 @@ if useHour and hourValid and inSes and not na(hourBar) and bar_index - hourBar =
 // your own fair price times: at each listed time (inside a session) fair price = that candle's open
 string hhmm = str.format_time(time, "HH:mm", TZ)
 bool myFair = str.length(fpTimes) > 0 and str.contains(fpTimes, hhmm) and inSes and not sesStart
+var float fairBefore = na
+var int myFairEnd = na
 if myFair
+    fairBefore := na(myFairEnd) ? fair : fairBefore     // remember the fair price to return to
+    myFairEnd := fpMins > 0 ? bar_index + fpMins : na
     fair := open
     valid := true
     fairLn := line.new(bar_index, open, bar_index + 1, open, color = color.new(color.white, 0), width = 2)
     label.new(bar_index, open, hhmm + " FAIR (yours)", style = label.style_label_right, color = color.new(color.white, 10), textcolor = color.black, size = size.tiny)
+// your fair price window ended → back to the previous fair price
+if not na(myFairEnd) and bar_index >= myFairEnd and inSes and not myFair
+    fair := fairBefore
+    myFairEnd := na
+    fairLn := line.new(bar_index, fair, bar_index + 1, fair, color = color.new(color.fuchsia, 0), width = 2)
+    label.new(bar_index, fair, "back to previous fair", style = label.style_label_right, color = color.new(color.fuchsia, 30), textcolor = color.white, size = size.tiny)
+if sesStart
+    myFairEnd := na
 if inEve and useAsia and mn == 1200
     fair := open
     fairLn := line.new(bar_index, open, bar_index + 1, open, color = color.new(color.yellow, 0), width = 2)
