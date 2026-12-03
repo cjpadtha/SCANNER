@@ -19,6 +19,7 @@ useEve = input.bool(true, "Evening session 18:00-21:30 (fair price = 18:00 open)
 grpR = "Rules"
 validPts = input.float(40, "Valid if minute-5 close within (pts) of the open", minval = 1, group = grpR)
 dispRule = input.string("Cole: bigger body than previous + closes past its wick", "Displacement candle rule", options = ["Cole: bigger body than previous + closes past its wick", "Strong: body ≥ K × average body"], group = grpR)
+cmpMode  = input.string("Last candle of the OTHER colour (skips dojis)", "Compare the displacement with", options = ["Last candle of the OTHER colour (skips dojis)", "The candle right before it"], group = grpR)
 prevMult = input.float(1.2, "Displacement body must be ≥ this × the previous candle's body", minval = 1.0, step = 0.1, group = grpR)
 solidPct = input.float(50, "Displacement must be solid: body ≥ this % of the candle range (0 = off)", minval = 0, maxval = 100, group = grpR)
 kBody    = input.float(3.0, "Displacement: body ≥ K × average body (last 20)", minval = 1, step = 0.5, group = grpR)
@@ -106,9 +107,27 @@ float avgB = ta.sma(body, 20)[1]
 float rng = high - low
 bool big = rng > 0 and body >= kBody * avgB
 bool cole = str.startswith(dispRule, "Cole")
-bool bigger = body > math.abs(close[1] - open[1]) and body >= prevMult * math.abs(close[1] - open[1]) and rng > 0 and body >= solidPct / 100 * rng
-bool lng = close > open and close < fair - minAway and (cole ? (bigger and close > high[1]) : (big and (close - low) / rng >= 0.75))
-bool sht = close < open and close > fair + minAway and (cole ? (bigger and close < low[1]) : (big and (high - close) / rng >= 0.75))
+// reference candle: the last RED candle (for a buy) / last GREEN candle (for a sell), ignoring tiny dojis; or simply the previous candle
+var float lastRedBody = na
+var float lastRedHigh = na
+var float lastGrnBody = na
+var float lastGrnLow = na
+float prvBody = math.abs(close[1] - open[1])
+bool prevMode = cmpMode == "The candle right before it"
+float refBodyL = prevMode ? prvBody : lastRedBody
+float refWickL = prevMode ? high[1] : lastRedHigh
+float refBodyS = prevMode ? prvBody : lastGrnBody
+float refWickS = prevMode ? low[1] : lastGrnLow
+bool solidOK = rng > 0 and body >= solidPct / 100 * rng
+bool lng = close > open and close < fair - minAway and (cole ? (solidOK and not na(refBodyL) and body > refBodyL and body >= prevMult * refBodyL and close > refWickL) : (big and (close - low) / rng >= 0.75))
+bool sht = close < open and close > fair + minAway and (cole ? (solidOK and not na(refBodyS) and body > refBodyS and body >= prevMult * refBodyS and close < refWickS) : (big and (high - close) / rng >= 0.75))
+// update the reference candles AFTER this bar's check (a candle can't be its own reference); dojis (body < 25% of range) don't count
+if close < open and rng > 0 and body >= 0.25 * rng
+    lastRedBody := body
+    lastRedHigh := high
+if close > open and rng > 0 and body >= 0.25 * rng
+    lastGrnBody := body
+    lastGrnLow := low
 // one trade per reversion: locked after an entry until price trades back through fair price (or fair price resets)
 var bool revLock = false
 if sesStart or (inEve and useAsia and mn == 1200) or (useHour and inSes and minute(time, TZ) == 0)
