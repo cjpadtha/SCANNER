@@ -34,6 +34,7 @@ grpZ = "Size"
 riskUsd  = input.float(250, "Risk per trade ($) — use 1–2 on the $10 Vest account", minval = 1, group = grpZ)
 maxQty   = input.float(50, "Max size", minval = 0.001, group = grpZ)
 showScore = input.bool(true, "Scoreboard", group = grpZ)
+showDisp  = input.bool(true, "Mark EVERY displacement candle toward fair price (pop-up label + alert)", group = grpZ)
 
 string TZ = "America/New_York"
 int mn = hour(time, TZ) * 60 + minute(time, TZ)
@@ -90,6 +91,14 @@ float rng = high - low
 bool big = rng > 0 and body >= kBody * avgB
 bool lng = big and close > open and close < fair - minAway and (close - low) / rng >= 0.75
 bool sht = big and close < open and close > fair + minAway and (high - close) / rng >= 0.75
+// every displacement candle toward fair price: label on the candle + alert at the candle close (even when no trade is taken)
+if showDisp and inSes and k >= 5 and (lng or sht) and not na(fair)
+    float dRisk = lng ? close - (low - buf) : (high + buf) - close
+    float dRR = dRisk > 0 ? math.abs(fair - close) / dRisk : na
+    string why2 = not valid ? " (fair price not valid)" : strategy.position_size != 0 ? " (already in a trade)" : nTr >= maxPer ? " (max trades reached)" : (dRR < minR ? " (target < " + str.tostring(minR, "#.0") + "R)" : "")
+    label.new(bar_index, lng ? low : high, "⚡ DISPLACEMENT " + (lng ? "LONG" : "SHORT") + "\n→ fair " + str.tostring(fair, format.mintick) + " · " + str.tostring(dRR, "#.0") + "R" + why2,
+         style = lng ? label.style_label_up : label.style_label_down, color = lng ? color.new(color.lime, 0) : color.new(color.red, 0), textcolor = color.black, size = size.normal)
+    alert("⚡ DISPLACEMENT " + (lng ? "LONG" : "SHORT") + " " + syminfo.ticker + " @ " + str.tostring(close, format.mintick) + " → fair price " + str.tostring(fair, format.mintick) + " (" + str.tostring(dRR, "#.0") + "R)" + why2, alert.freq_once_per_bar_close)
 if inSes and valid and k >= 5 and nTr < maxPer and strategy.position_size == 0 and (lng or sht)
     int dr = lng ? 1 : -1
     float stp = lng ? low - buf : high + buf
