@@ -28,6 +28,7 @@ lnClear   = input.bool(true, "Dashed line on CLEAR SMTs", group=gS)
 lnMinor   = input.bool(false, "Dashed line on other SMTs", group=gS)
 showPane  = input.bool(true, "Second symbol candles in the lower pane", group=gS)
 showKey   = input.bool(true, "Small key (bottom-right)", group=gS)
+earlyOn   = input.bool(true, "EARLY warning: mark it on the candle itself, before it is confirmed", group=gS, tooltip="A normal SMT can only be confirmed n candles after the swing (that is the delay). The early mark shows the moment this chart and the second symbol disagree on a new high/low. It is NOT confirmed: if price keeps going, that candle was not the top/bottom and no SMT follows.")
 cBull     = input.color(color.new(color.green, 0), "Bullish colour", group=gS)
 cBear     = input.color(color.new(color.red, 0), "Bearish colour", group=gS)
 
@@ -108,6 +109,22 @@ off   = a * 0.25
 offE  = ea * 0.25
 dots  = minorMode == "Small dots"
 smLbl = minorMode == "Small labels"
+
+// ---------- EARLY warning (no wait): this candle is the swing so far, and the two markets disagree vs the last confirmed swing ----------
+float hiN = ta.highest(high, n + 1)
+float loN = ta.lowest(low, n + 1)
+bool earlyBear = false
+bool earlyBull = false
+if earlyOn and not na(pHb) and bar_index - pHb < maxGap and a > 0 and ea > 0 and high >= hiN
+    earlyBear := isDiv(high - pH, eh - pHe)
+if earlyOn and not na(pLb) and bar_index - pLb < maxGap and a > 0 and ea > 0 and low <= loN
+    earlyBull := isDiv(pL - low, pLe - el)
+earlyBear := earlyBear and not earlyBear[1]
+earlyBull := earlyBull and not earlyBull[1]
+plotshape(earlyBear ? high + off : na, "EARLY -SMT (unconfirmed)", shape.triangledown, location.absolute, color.new(cBear, 40), text="?", textcolor=cBear, size=size.tiny, force_overlay=true)
+plotshape(earlyBull ? low - off : na, "EARLY +SMT (unconfirmed)", shape.triangleup, location.absolute, color.new(cBull, 40), text="?", textcolor=cBull, size=size.tiny, force_overlay=true)
+alertcondition(earlyBear, "EARLY -SMT (unconfirmed)", "Early bearish SMT forming on {{ticker}} (not confirmed yet)")
+alertcondition(earlyBull, "EARLY +SMT (unconfirmed)", "Early bullish SMT forming on {{ticker}} (not confirmed yet)")
 
 // main chart
 plotshape(showClear and bearClear ? high[n] + off : na, "CLEAR -SMT", shape.labeldown, location.absolute, cBear, offset=-n, text="-SMT", textcolor=color.white, size=size.small, force_overlay=true)
