@@ -82,7 +82,7 @@ prevMult  = input.float(1.2, "Body ≥ this × previous candle's body", minval =
 solidPct  = input.float(50, "Body ≥ this % of the candle (0 = off)", minval = 0, maxval = 100, group = g6)
 kBody     = input.float(3.0, "(Strong rule) body ≥ K × average body", minval = 1, step = 0.5, group = g6)
 minAway   = input.float(20, "Entry at least this far from fair (pts)", minval = 0, group = g6)
-minR      = input.float(1.0, "Target ≥ this many R", minval = 1.0, step = 0.1, group = g6)
+minR      = input.float(2.0, "Target ≥ this many R (2 = aim for 2:1: win +2R or more, loss −1R)", minval = 1.0, step = 0.1, group = g6, tooltip = "Fair price is the target; the stop is placed so the target is at least this many R. If no swing / level stop fits, the stop goes half-way (2R) from the entry. 4-yr NQ day test: ≥ 2R made −0.00 / +0.02 / +0.20R per trade (2023-24 / 2025 / 2026) vs −0.01 / −0.04 / +0.11R at ≥ 1R. Exactly 2R every time was worse.")
 oneRev    = input.bool(true, "One trade per reversion (until price touches fair again)", group = g6)
 retryAfterStop = input.bool(true, "…but allow another try after a stop-out", group = g6)
 maxLossDir = input.int(2, "Pause a direction after this many losses in a row (0 = off)", minval = 0, group = g6)
@@ -174,9 +174,9 @@ if sesStart
     valid := false
     nTr := 0
     sesBar := bar_index
-    fairLn := line.new(bar_index, mPx, bar_index + 1, mPx, color = color.new(color.fuchsia, 0), width = 2)
-    fairLbl := label.new(bar_index, mPx, (mn == 569 ? "9:29" : "5:59 PM") + " FAIR PRICE", style = label.style_label_right, color = color.new(color.fuchsia, 20), textcolor = color.white, size = size.tiny)
-if inSes and not na(fairLn)
+    fairLn := line.new(bar_index + 1, mPx, bar_index + 2, mPx, color = color.new(color.fuchsia, 0), width = 2)     // known at the 9:29 close → drawn from the 9:30 candle
+    fairLbl := label.new(bar_index + 1, mPx, (mn == 569 ? "9:29" : "5:59 PM") + " FAIR PRICE", style = label.style_label_right, color = color.new(color.fuchsia, 20), textcolor = color.white, size = size.tiny)
+if inSes and not na(fairLn) and line.get_x1(fairLn) <= bar_index
     line.set_x2(fairLn, bar_index)
 int k = na(sesBar) ? 0 : bar_index - sesBar
 // Asia open (20:00) resets fair price in the evening session
@@ -239,8 +239,8 @@ if inEve and useAsia and mn == 1199
     fair := mPx
     fairSrc := "8pm"
     valid := true                              // Asia open = fresh fair price
-    fairLn := line.new(bar_index, mPx, bar_index + 1, mPx, color = color.new(color.yellow, 0), width = 2)
-    fairLbl := label.new(bar_index, mPx, "7:59 PM ASIA FAIR", style = label.style_label_right, color = color.new(color.yellow, 20), textcolor = color.black, size = size.tiny)
+    fairLn := line.new(bar_index + 1, mPx, bar_index + 2, mPx, color = color.new(color.yellow, 0), width = 2)
+    fairLbl := label.new(bar_index + 1, mPx, "7:59 PM ASIA FAIR", style = label.style_label_right, color = color.new(color.yellow, 20), textcolor = color.black, size = size.tiny)
 // fair price moves: price has traded sideways (closes within mvBand) for mvBars minutes, mvDist or more away from the current fair price
 float cMean = ta.sma(close, mvBars)
 float cSpan = ta.highest(close, mvBars) - ta.lowest(close, mvBars)
@@ -297,7 +297,9 @@ if biasMode != "Off" and histOK and (sesStart or (inEve and useAsia and mn == 11
     bScore := fD + fP + f5 + fR
     bias := bScore >= bMin ? 1 : bScore <= -bMin ? -1 : 0
     bTxt := (bias == 1 ? "LONG" : bias == -1 ? "SHORT" : "NEUTRAL") + " " + (bScore > 0 ? "+" : "") + str.tostring(bScore) + "  (daily " + f_s(fD) + " · prev day " + f_s(fP) + " · 5m " + f_s(f5) + " · " + str.tostring(bPreMin) + "m " + f_s(fR) + ")"
-    label.new(bar_index, bias >= 0 ? low : high, "BIAS " + bTxt, style = bias >= 0 ? label.style_label_up : label.style_label_down,
+    string bWhen = mn == 569 ? "9:30" : mn == 1199 ? "8:00 PM" : "6:00 PM"
+    alert(bWhen + " BIAS " + bTxt + " · fair price " + str.tostring(mPx, format.mintick) + " (" + syminfo.ticker + ")", alert.freq_once_per_bar_close)
+    label.new(bar_index + 1, bias >= 0 ? low : high, bWhen + " BIAS " + bTxt, style = bias >= 0 ? label.style_label_up : label.style_label_down,
          color = bias == 1 ? color.new(color.green, 30) : bias == -1 ? color.new(color.red, 30) : color.new(color.gray, 40), textcolor = color.white, size = size.tiny)
 bool biasL = biasMode != "Only trade with the bias" or bias == 1 or (bias == 0 and bNeutral == "Trade both ways")
 bool biasS = biasMode != "Only trade with the bias" or bias == -1 or (bias == 0 and bNeutral == "Trade both ways")
