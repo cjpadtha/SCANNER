@@ -82,7 +82,7 @@ prevMult  = input.float(1.2, "Body ≥ this × previous candle's body", minval =
 solidPct  = input.float(50, "Body ≥ this % of the candle (0 = off)", minval = 0, maxval = 100, group = g6)
 kBody     = input.float(3.0, "(Strong rule) body ≥ K × average body", minval = 1, step = 0.5, group = g6)
 minAway   = input.float(20, "Entry at least this far from fair (pts)", minval = 0, group = g6)
-minR      = input.float(2.0, "Target ≥ this many R (2 = aim for 2:1: win +2R or more, loss −1R)", minval = 1.0, step = 0.1, group = g6, tooltip = "Fair price is the target; the stop is placed so the target is at least this many R. If no swing / level stop fits, the stop goes half-way (2R) from the entry. 4-yr NQ day test: ≥ 2R made −0.00 / +0.02 / +0.20R per trade (2023-24 / 2025 / 2026) vs −0.01 / −0.04 / +0.11R at ≥ 1R. Exactly 2R every time was worse.")
+minR      = input.float(1.0, "Reversion: target (fair price) ≥ this many R", minval = 1.0, step = 0.1, group = g6, tooltip = "Fair price is the target and the stop goes beyond the last swing. If that makes the target smaller than this many R, the trade is NOT taken. (The 2:1 trade is the CONTINUATION trade in ⑩.)")
 oneRev    = input.bool(true, "One trade per reversion (until price touches fair again)", group = g6)
 retryAfterStop = input.bool(true, "…but allow another try after a stop-out", group = g6)
 maxLossDir = input.int(2, "Pause a direction after this many losses in a row (0 = off)", minval = 0, group = g6)
@@ -93,13 +93,13 @@ extMode   = input.string("Take, but score separately", "EXTENDED TARGET trades (
 extPts    = input.float(100, "…extended if the target is more than (pts) away", minval = 10, group = g6)
 extRR     = input.float(4, "…or more than this many R", minval = 1, step = 0.5, group = g6)
 
-g7 = "⑦ Stop loss (first one that fits is used)"
+g7 = "⑦ Reversion stop loss (first one that fits is used; none fits = no trade)"
 useCandle = input.bool(false, "Just beyond the displacement candle (ignores 1–3)", group = g7)
 useSwing  = input.bool(true, "1) Swing low / high", inline = "sw", group = g7)
 swingLen  = input.int(20, "of last N candles", minval = 3, inline = "sw", group = g7)
-useLevel  = input.bool(true, "2) Nearest support / resistance", inline = "lv", group = g7)
+useLevel  = input.bool(false, "2) Nearest support / resistance", inline = "lv", group = g7)
 pivLen    = input.int(3, "pivot strength", minval = 1, inline = "lv", group = g7)
-use11     = input.bool(true, "3) 1:1 (same distance as the target)", group = g7)
+use11     = input.bool(false, "3) 1:1 (same distance as the target)", group = g7, tooltip = "Off (default) = if the swing stop is too far for the target, the trade is skipped (Cole's rule). On = the stop is squeezed to fit instead.")
 buf       = input.float(2, "Stop buffer (pts)", minval = 0, group = g7)
 
 g8 = "⑧ What to show"
@@ -127,6 +127,13 @@ bPreMin   = input.int(30, "min", minval = 5, maxval = 120, inline = "bp", group 
 bPrePts   = input.float(10, "≥ pts", minval = 0, inline = "bp", group = g9)
 bMin      = input.int(2, "Bias needs a score of at least", minval = 1, maxval = 4, group = g9)
 bNeutral  = input.string("Trade both ways", "When the bias is neutral", options = ["Trade both ways", "No trades"], group = g9)
+
+g10 = "⑩ CONTINUATION trade at 9:30 (with the day bias, 2:1)"
+contOn     = input.bool(true, "Take a continuation trade at the 9:29 close", group = g10, tooltip = "Goes WITH the ⑨ bias score (all 4 factors you have ticked, even when ⑨ is set to 'Show only'). Stop beyond the swing of the last N minutes, target 2R, flat at 4 PM. Scored on its own scoreboard line. 4-yr NQ test, score ≥ 1: +0.06 / +0.09 / +0.09R per trade (2023-24 / 2025 / 2026), about every other day, 37% won.")
+contMin    = input.int(1, "…when the bias score is at least ± (1–4)", minval = 1, maxval = 4, group = g10)
+contRR     = input.float(2.0, "…target (R)", minval = 1, step = 0.5, group = g10)
+contLen    = input.int(20, "…stop beyond the swing of the last (minutes)", minval = 3, group = g10)
+contMinPts = input.float(5, "…skip if that stop is closer than (pts)", minval = 0, group = g10)
 
 string TZ = "America/New_York"
 float aPx = anchorPx == "Open" ? open : anchorPx == "Close" ? close : (high + low) / 2
@@ -287,7 +294,7 @@ f_s(int v) => v > 0 ? "▲" : v < 0 ? "▼" : "·"
 var int bias = 0
 var int bScore = 0
 var string bTxt = "—"
-if biasMode != "Off" and histOK and (sesStart or (inEve and useAsia and mn == 1199))
+if (biasMode != "Off" or contOn) and histOK and (sesStart or (inEve and useAsia and mn == 1199))
     int fD = bDaily and not na(dC1) and not na(dE1) ? int(math.sign(dC1 - dE1)) : 0
     int fP = bPrev ? rthDir : 0
     float m5v = bEnd - bO5
@@ -412,6 +419,10 @@ var int extN = 0
 var int extW = 0
 var float extSumR = 0.0
 var bool tCount = true
+var bool tCont = false
+var int cN = 0
+var int cW = 0
+var float cSumR = 0.0
 var int lastEntryT = na
 var float tBest = na
 var float tDist = na
@@ -422,7 +433,7 @@ if (strategy.position_size != 0 or strategy.opentrades > 0) and not na(slBox)
     box.set_right(slBox, bar_index)
     box.set_right(tpBox, bar_index)
 // fair price changed while a trade is open → move its take-profit to the new fair price (only if that is still on the profit side)
-if tpFollow and strategy.position_size != 0 and not na(tTarget) and not na(fair) and fair != tTarget and (tDir == 1 ? fair > tEntry : fair < tEntry)
+if not tCont and tpFollow and strategy.position_size != 0 and not na(tTarget) and not na(fair) and fair != tTarget and (tDir == 1 ? fair > tEntry : fair < tEntry)
     tTarget := fair
     strategy.exit(tId + "X", tId, stop = tStop, limit = fair)
     if not na(tpBox)
@@ -430,7 +441,7 @@ if tpFollow and strategy.position_size != 0 and not na(tTarget) and not na(fair)
         box.set_bottom(tpBox, math.min(tEntry, fair))
     label.new(bar_index, fair, "TP → new fair " + str.tostring(fair, format.mintick), style = label.style_label_left, color = color.new(color.aqua, 20), textcolor = color.black, size = size.tiny)
 // fair price moved to (or past) the entry while a trade is open → there is nothing left to revert to → close the trade now
-else if exitWrong and strategy.position_size != 0 and not na(tTarget) and not na(fair) and not na(fair[1]) and fair != fair[1] and (tDir == 1 ? fair <= tEntry : fair >= tEntry)
+else if not tCont and exitWrong and strategy.position_size != 0 and not na(tTarget) and not na(fair) and not na(fair[1]) and fair != fair[1] and (tDir == 1 ? fair <= tEntry : fair >= tEntry)
     strategy.close(tId, comment = "fair moved")
     label.new(bar_index, close, "EXIT: fair price moved to the entry", style = tDir == 1 ? label.style_label_down : label.style_label_up, color = color.new(color.aqua, 20), textcolor = color.black, size = size.tiny)
 if strategy.closedtrades > lastClosed
@@ -440,25 +451,30 @@ if strategy.closedtrades > lastClosed
     int t = strategy.closedtrades - 1
     float px = strategy.closedtrades.exit_price(t)
     float rRes = na(tRisk) or tRisk == 0 ? 0.0 : (px - tEntry) * tDir / tRisk
-    if rRes <= 0
+    if rRes <= 0 and not tCont
         if tDir == 1
             lossL += 1
         else
             lossS += 1
-    else
+    else if not tCont
         lossL := 0
         lossS := 0
     float prog = na(tDist) or tDist <= 0 or na(tBest) ? 1.0 : (tBest - tEntry) * tDir / tDist
-    if rRes <= 0 and prog < rcClose / 100
+    if rRes <= 0 and prog < rcClose / 100 and not tCont
         missN += 1
-    else if rRes > 0
+    else if rRes > 0 and not tCont
         missN := 0
     if useRc and missN >= rcAfter
         rcPending := true
         missN := 0
-    if rRes <= 0 and retryAfterStop
+    if rRes <= 0 and retryAfterStop and not tCont
         revLock := false                       // reversion failed (stop hit first) → the same reversion can be traded again
-    if tExcl
+    if tCont
+        cN += 1
+        cSumR += rRes
+        if rRes > 0
+            cW += 1
+    else if tExcl
         exN += 1
         exSumR += rRes
     else if tCount and tExt
@@ -476,9 +492,45 @@ if strategy.closedtrades > lastClosed
             nL += 1
             sumLossR += rRes
     if showRes
-        label.new(bar_index, rRes > 0 ? high : low, (tExcl ? "not counted " : "") + (rRes > 0 ? "✅ WIN " : "❌ LOSS ") + (rRes >= 0 ? "+" : "") + str.tostring(rRes, "#.0") + "R",
+        label.new(bar_index, rRes > 0 ? high : low, (tCont ? "CONT " : "") + (tExcl ? "not counted " : "") + (rRes > 0 ? "✅ WIN " : "❌ LOSS ") + (rRes >= 0 ? "+" : "") + str.tostring(rRes, "#.0") + "R",
              style = rRes > 0 ? label.style_label_down : label.style_label_up, color = tExcl ? color.new(color.gray, 50) : rRes > 0 ? color.new(color.green, 0) : color.new(color.red, 0), textcolor = color.white, size = size.small)
     lastClosed := strategy.closedtrades
+// ═════════ CONTINUATION trade (⑩): at the 9:29 close, with the bias, stop beyond the recent swing, target contRR ═════════
+float cLo = ta.lowest(low, contLen)
+float cHi = ta.highest(high, contLen)
+if contOn and tradesOn and histOK and sesStart and mn == 569 and math.abs(bScore) >= contMin and strategy.position_size == 0
+    int cd = bScore > 0 ? 1 : -1
+    float cst = cd == 1 ? cLo - buf : cHi + buf
+    float crisk = math.abs(close - cst)
+    if crisk >= contMinPts and ((cd == 1 and onLong) or (cd == -1 and onShort))
+        float ctp = close + cd * contRR * crisk
+        float cq = math.min(maxQty, riskUsd / (crisk * syminfo.pointvalue))
+        cq := syminfo.type == "futures" ? math.max(1, math.floor(cq)) : math.round(cq, 4)
+        strategy.entry("C", cd == 1 ? strategy.long : strategy.short, qty = cq, comment = "")
+        strategy.exit("CX", "C", stop = cst, limit = ctp)
+        if showTrades
+            label.new(bar_index + 1, cd == 1 ? low : high, "CONTINUATION " + (cd == 1 ? "BUY" : "SELL") + " · bias " + (bScore > 0 ? "+" : "") + str.tostring(bScore) + " · " + str.tostring(contRR) + "R",
+                 style = cd == 1 ? label.style_label_up : label.style_label_down, color = color.new(color.blue, 10), textcolor = color.white, size = size.small,
+                 tooltip = "Entry " + str.tostring(close, format.mintick) + " (9:29 close)\nStop " + str.tostring(cst, format.mintick) + " (" + str.tostring(contLen) + "-min swing)\nTarget " + str.tostring(ctp, format.mintick) + "\nSize " + str.tostring(cq))
+            slBox := box.new(bar_index + 1, math.max(close, cst), bar_index + 2, math.min(close, cst), border_color = color.new(color.red, 40), bgcolor = color.new(color.red, 80))
+            tpBox := box.new(bar_index + 1, math.max(close, ctp), bar_index + 2, math.min(close, ctp), border_color = color.new(color.blue, 30), bgcolor = color.new(color.blue, 82))
+        tEntry := close
+        tBest := close
+        tDist := math.abs(ctp - close)
+        lastEntryT := time
+        nAll += 1
+        tRisk := crisk
+        tDir := cd
+        tPlanRR := contRR
+        tStop := cst
+        tTarget := ctp
+        tId := "C"
+        tFrom830 := false
+        tExt := false
+        tExcl := false
+        tCont := true
+        tCount := time >= scFrom and time <= scTo
+        alert("9:30 CONTINUATION " + (cd == 1 ? "LONG" : "SHORT") + " " + syminfo.ticker + " @ " + str.tostring(close, format.mintick) + " stop " + str.tostring(cst, format.mintick) + " target " + str.tostring(ctp, format.mintick) + " (" + str.tostring(contRR) + "R)", alert.freq_once_per_bar_close)
 bool skipThis = false
 if str.length(skipList) > 0 and (lng or sht) and inSes
     skipThis := str.contains(skipList, str.format_time(time, "yyyy-MM-dd HH:mm", TZ))
@@ -530,12 +582,13 @@ if tradesOn and srcOK and ((lng and onLong) or (sht and onShort)) and inSes and 
         tFrom830 := in830
         tExt := isExt
         tExcl := isExcl
+        tCont := false
         tCount := time >= scFrom and time <= scTo and (scHours == "0000-0000" or not na(time(timeframe.period, scHours, TZ)))
         alert("Fair price " + (dr == 1 ? "LONG" : "SHORT") + " @ " + str.tostring(close, format.mintick) + " stop " + str.tostring(stp, format.mintick) + " target " + str.tostring(fair, format.mintick) + " (" + str.tostring(rr, "#.0") + "R)", alert.freq_once_per_bar_close)
 if strategy.position_size != 0 and (not inSes or sesStart or (e830 and mn == 540 and tFrom830))
     strategy.close_all(comment = "session end")
 
-var table sb = table.new(scorePos == "Bottom left" ? position.bottom_left : scorePos == "Top left" ? position.top_left : scorePos == "Bottom right" ? position.bottom_right : scorePos == "Top right" ? position.top_right : position.middle_right, 2, 13, bgcolor = color.new(color.black, 15), border_width = 1)
+var table sb = table.new(scorePos == "Bottom left" ? position.bottom_left : scorePos == "Top left" ? position.top_left : scorePos == "Bottom right" ? position.bottom_right : scorePos == "Top right" ? position.top_right : position.middle_right, 2, 14, bgcolor = color.new(color.black, 15), border_width = 1)
 if showScore and barstate.islast
     int n = nW + nL
     table.cell(sb, 0, 0, "Fair Price scoreboard " + str.format_time(scFrom, "MMM d", TZ) + (scTo < timenow ? " – " + str.format_time(scTo, "MMM d", TZ) : " →") + (scHours == "0000-0000" ? "" : " · " + scHours), text_color = color.fuchsia, text_size = size.small)
@@ -560,6 +613,9 @@ if showScore and barstate.islast
     table.cell(sb, 1, 10, extMode == "Treat as normal" ? "off" : extMode == "Don't take (mark only)" ? "not taken" : extN > 0 ? str.tostring(extN) + " · won " + str.tostring(100.0 * extW / extN, "#") + "% · avg " + str.tostring(extSumR / extN, "#.00") + "R" : "none", text_color = color.purple, text_size = size.small)
     table.cell(sb, 0, 9, "Last trade", text_color = color.white, text_size = size.small)
     table.cell(sb, 1, 9, na(lastEntryT) ? (tradesOn ? "none yet: check ② and ③" : "Take trades is OFF") : str.format_time(lastEntryT, "MMM d HH:mm", TZ), text_color = na(lastEntryT) ? color.orange : color.white, text_size = size.small)
+    if contOn
+        table.cell(sb, 0, 13, "Continuation 9:30 (2:1, not in the stats above)", text_color = color.blue, text_size = size.small)
+        table.cell(sb, 1, 13, cN > 0 ? str.tostring(cN) + " · won " + str.tostring(100.0 * cW / cN, "#") + "% · avg " + str.tostring(cSumR / cN, "#.00") + "R · total " + str.tostring(cSumR, "#.0") + "R" : "none yet", text_color = color.blue, text_size = size.small)
     if biasMode != "Off"
         table.cell(sb, 0, 12, "Bias now", text_color = color.white, text_size = size.small)
         table.cell(sb, 1, 12, bTxt + (biasMode == "Show the bias only" ? " (shown only)" : ""), text_color = bias == 1 ? color.lime : bias == -1 ? color.red : color.gray, text_size = size.small)
