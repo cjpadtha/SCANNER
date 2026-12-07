@@ -10,17 +10,14 @@
 // 4-year NQ tests (vault Research 2026-12-03 / 2026-12-07): reversion (swing stop) −0.00 / −0.07 / +0.16R per trade (2023-24 / 2025 / 2026);
 //   continuation with score ≥ 1: +0.06 / +0.09 / +0.09R. Small edges, not proven — judge with the scoreboard + your log.
 // Chart: NQ1! / MNQ1! (or Vest NDX perp) 1-minute, extended hours ON.
-strategy("Fair Price Reversion", "FAIR PRICE", overlay = true, initial_capital = 50000, max_labels_count = 500, max_lines_count = 200,
-     commission_type = strategy.commission.cash_per_contract, commission_value = 1, process_orders_on_close = true,
-     margin_long = 5, margin_short = 5, max_boxes_count = 500, max_bars_back = 500)
+strategy("Fair Price Reversion", "FAIR PRICE", overlay = true, initial_capital = 50000, max_labels_count = 500, max_lines_count = 200, commission_type = strategy.commission.cash_per_contract, commission_value = 1, process_orders_on_close = true, margin_long = 5, margin_short = 5, max_boxes_count = 500, max_bars_back = 500)
 
 // ═════════ SETTINGS (numbered sections, top to bottom) ═════════
 g1 = "① Trades"
 tradesOn  = input.bool(true, "Take trades", group = g1, tooltip = "Off = only fair price lines and ⚡ marks, no trades")
 onLong    = input.bool(true, "Longs", inline = "dir", group = g1)
 onShort   = input.bool(true, "Shorts", inline = "dir", group = g1)
-lookback  = input.string("Past month", "Show / calculate the last", options = ["Today only", "Past 2 days", "Past week", "Past 2 weeks", "Past month", "Past 3 months", "Past year"], group = g1,
-     tooltip = "Shorter = loads faster. Nothing older than this is calculated or drawn.")
+lookback  = input.string("Past month", "Show / calculate the last", options = ["Today only", "Past 2 days", "Past week", "Past 2 weeks", "Past month", "Past 3 months", "Past year"], group = g1, tooltip = "Shorter = loads faster. Nothing older than this is calculated or drawn.")
 maxPer    = input.int(10, "Max trades per session", minval = 1, group = g1)
 riskUsd   = input.float(250, "Risk per trade ($)", minval = 1, group = g1, tooltip = "Use 1–2 on the $10 Vest account")
 maxQty    = input.float(50, "Max size (contracts)", minval = 0.001, group = g1)
@@ -87,8 +84,7 @@ retryAfterStop = input.bool(true, "…but allow another try after a stop-out", g
 maxLossDir = input.int(2, "Pause a direction after this many losses in a row (0 = off)", minval = 0, group = g6)
 tpFollow  = input.bool(true, "Open trade's target follows a new fair price", group = g6)
 exitWrong = input.bool(true, "Close the trade if a new fair price forms at / past the entry", group = g6, tooltip = "Example: you are short toward the 1:59 fair below, but price goes sideways and a NEW FAIR forms right where you sold. The reversion is gone, so the trade closes instead of sitting until the stop.")
-extMode   = input.string("Take, but score separately", "EXTENDED TARGET trades (fair price unrealistically far)", options = ["Take, but score separately", "Don't take (mark only)", "Treat as normal"], group = g6,
-     tooltip = "A trade is EXTENDED when its take-profit is too far away to be a realistic reversion (fair price is stale). They get a purple ⚠ EXTENDED tag and their own scoreboard line, so they never mix with normal trades.")
+extMode   = input.string("Take, but score separately", "EXTENDED TARGET trades (fair price unrealistically far)", options = ["Take, but score separately", "Don't take (mark only)", "Treat as normal"], group = g6, tooltip = "A trade is EXTENDED when its take-profit is too far away to be a realistic reversion (fair price is stale). They get a purple ⚠ EXTENDED tag and their own scoreboard line, so they never mix with normal trades.")
 extPts    = input.float(100, "…extended if the target is more than (pts) away", minval = 10, group = g6)
 extRR     = input.float(4, "…or more than this many R", minval = 1, step = 0.5, group = g6)
 
@@ -118,8 +114,7 @@ scTo       = input.time(timestamp("2030-12-31T00:00:00-05:00"), "…to", group =
 scHours    = input.session("0000-0000", "…only trades entered between (0000-0000 = all day)", group = g8)
 
 g9 = "⑨ Day bias (direction) at 9:29 / 5:59 PM / 7:59 PM"
-biasMode  = input.string("Show the bias only", "Bias", options = ["Off", "Show the bias only", "Only trade with the bias"], group = g9,
-     tooltip = "At each main fair price the model scores 4 things: +1 up, −1 down, 0 flat. Score ≥ the minimum = LONG bias (only longs), ≤ −minimum = SHORT bias. 'Show only' changes no trades. 4-year NQ test (day session): only the 5-minute factor held up in every period (with it +0.05 / +0.04 / +0.34R, against it −0.15 / −0.04 / −0.17R). Daily trend and the previous day did NOT help. Neutral days (score 0) lost in every period.")
+biasMode  = input.string("Show the bias only", "Bias", options = ["Off", "Show the bias only", "Only trade with the bias"], group = g9, tooltip = "At each main fair price the model scores 4 things: +1 up, −1 down, 0 flat. Score ≥ the minimum = LONG bias (only longs), ≤ −minimum = SHORT bias. 'Show only' changes no trades. 4-year NQ test (day session): only the 5-minute factor held up in every period (with it +0.05 / +0.04 / +0.34R, against it −0.15 / −0.04 / −0.17R). Daily trend and the previous day did NOT help. Neutral days (score 0) lost in every period.")
 bDaily    = input.bool(true, "Daily trend (yesterday's daily close vs 20-day EMA)", group = g9)
 bPrev     = input.bool(true, "Previous day (last 9:30–4:00 session, close vs open)", group = g9)
 b5        = input.bool(true, "Last 5 minutes into the reset", inline = "b5", group = g9)
@@ -157,17 +152,10 @@ bool inEve = inNight and mn >= 1079
 bool inSes = inDay or inNight
 bool sesStart = histOK and (mn == 569 or (mn >= 1079 and not (mn[1] >= 1079)))     // 9:29 AM; 5:59 PM (the market is shut 5–6 PM, so the first candle at/after 5:59)
 // where trades are ALLOWED (your choice)
-bool hrsOK = hoursMode == "Regular hours only (9:30 AM–4 PM)" ? inDay :
-     hoursMode == "Regular + evening (9:30 AM–4 PM, 6–9:30 PM)" ? (inDay or (mn >= 1080 and mn < 1290)) :
-     hoursMode == "Evening only (6–9:30 PM)" ? (mn >= 1080 and mn < 1290) :
-     hoursMode == "Overnight only (6 PM–9:30 AM)" ? inNight :
-     hoursMode == "All hours (regular + overnight)" ? inSes :
-     not na(time(timeframe.period, customSess, TZ))
+bool hrsOK = hoursMode == "Regular hours only (9:30 AM–4 PM)" ? inDay : hoursMode == "Regular + evening (9:30 AM–4 PM, 6–9:30 PM)" ? (inDay or (mn >= 1080 and mn < 1290)) : hoursMode == "Evening only (6–9:30 PM)" ? (mn >= 1080 and mn < 1290) : hoursMode == "Overnight only (6 PM–9:30 AM)" ? inNight : hoursMode == "All hours (regular + overnight)" ? inSes : not na(time(timeframe.period, customSess, TZ))
 bool lookOK = true
 bool in830 = histOK and e830 and mn >= 509 and mn < 540
-bool blackOn = blackout == "Lunch 11:30–1:30" ? (mn >= 690 and mn < 810) : blackout == "12:00–2:00" ? (mn >= 720 and mn < 840) :
-     blackout == "First 15 min (9:30–9:45)" ? (mn >= 570 and mn < 585) : blackout == "Last 30 min (3:30–4:00)" ? (mn >= 930 and mn < 960) :
-     blackout == "Custom (below)" ? not na(time(timeframe.period, blackSess, TZ)) : false
+bool blackOn = blackout == "Lunch 11:30–1:30" ? (mn >= 690 and mn < 810) : blackout == "12:00–2:00" ? (mn >= 720 and mn < 840) : blackout == "First 15 min (9:30–9:45)" ? (mn >= 570 and mn < 585) : blackout == "Last 30 min (3:30–4:00)" ? (mn >= 930 and mn < 960) : blackout == "Custom (below)" ? not na(time(timeframe.period, blackSess, TZ)) : false
 bool tradeOK = (hrsOK or in830) and lookOK and not blackOn
 
 var float fair = na
@@ -308,8 +296,7 @@ if (biasMode != "Off" or contOn) and histOK and (sesStart or (inEve and useAsia 
     bTxt := (bias == 1 ? "LONG" : bias == -1 ? "SHORT" : "NEUTRAL") + " " + (bScore > 0 ? "+" : "") + str.tostring(bScore) + "  (daily " + f_s(fD) + " · prev day " + f_s(fP) + " · 5m " + f_s(f5) + " · " + str.tostring(bPreMin) + "m " + f_s(fR) + ")"
     string bWhen = mn == 569 ? "9:30" : mn == 1199 ? "8:00 PM" : "6:00 PM"
     alert(bWhen + " BIAS " + bTxt + " · fair price " + str.tostring(mPx, format.mintick) + " (" + syminfo.ticker + ")", alert.freq_once_per_bar_close)
-    label.new(bar_index + 1, bias >= 0 ? low : high, bWhen + " BIAS " + bTxt, style = bias >= 0 ? label.style_label_up : label.style_label_down,
-         color = bias == 1 ? color.new(color.green, 30) : bias == -1 ? color.new(color.red, 30) : color.new(color.gray, 40), textcolor = color.white, size = size.tiny)
+    label.new(bar_index + 1, bias >= 0 ? low : high, bWhen + " BIAS " + bTxt, style = bias >= 0 ? label.style_label_up : label.style_label_down, color = bias == 1 ? color.new(color.green, 30) : bias == -1 ? color.new(color.red, 30) : color.new(color.gray, 40), textcolor = color.white, size = size.tiny)
 bool biasL = biasMode != "Only trade with the bias" or bias == 1 or (bias == 0 and bNeutral == "Trade both ways")
 bool biasS = biasMode != "Only trade with the bias" or bias == -1 or (bias == 0 and bNeutral == "Trade both ways")
 
@@ -392,8 +379,7 @@ if showDisp and inSes and tradeOK and k >= 5 and (lng or sht) and not na(fair)
     string why2 = not valid ? " (fair price not valid)" : strategy.position_size != 0 ? " (already in a trade)" : oneRev and revLock ? " (already traded this reversion)" : (lng and blockL) or (sht and blockS) ? " (paused: " + str.tostring(maxLossDir) + " losses in a row this way)" : (lng and not biasL) or (sht and not biasS) ? " (against the day bias)" : nTr >= maxPer ? " (max trades reached)" : (na(dSt) ? " (no stop fits: all stop options off or too far)" : "")
     string dTxt = "DISPLACEMENT " + (lng ? "LONG" : "SHORT") + " → fair " + str.tostring(fair, format.mintick) + " · " + str.tostring(dRR, "#.0") + "R" + why2
     if dispSize == "Big labels"
-        label.new(bar_index, lng ? low : high, "⚡ " + dTxt, style = lng ? label.style_label_up : label.style_label_down,
-             color = lng ? color.new(color.lime, 0) : color.new(color.red, 0), textcolor = color.black, size = size.small)
+        label.new(bar_index, lng ? low : high, "⚡ " + dTxt, style = lng ? label.style_label_up : label.style_label_down, color = lng ? color.new(color.lime, 0) : color.new(color.red, 0), textcolor = color.black, size = size.small)
 
     alert("⚡ DISPLACEMENT " + (lng ? "LONG" : "SHORT") + " " + syminfo.ticker + " @ " + str.tostring(close, format.mintick) + " → fair price " + str.tostring(fair, format.mintick) + " (" + str.tostring(dRR, "#.0") + "R)" + why2, alert.freq_once_per_bar_close)
 // open-trade tracking (for the boxes and the result labels)
@@ -497,8 +483,7 @@ if strategy.closedtrades > lastClosed
             nL += 1
             sumLossR += rRes
     if showRes
-        label.new(bar_index, rRes > 0 ? high : low, (tCont ? "CONT " : "") + (tExcl ? "not counted " : "") + (rRes > 0 ? "✅ WIN " : "❌ LOSS ") + (rRes >= 0 ? "+" : "") + str.tostring(rRes, "#.0") + "R",
-             style = rRes > 0 ? label.style_label_down : label.style_label_up, color = tExcl ? color.new(color.gray, 50) : rRes > 0 ? color.new(color.green, 0) : color.new(color.red, 0), textcolor = color.white, size = size.small)
+        label.new(bar_index, rRes > 0 ? high : low, (tCont ? "CONT " : "") + (tExcl ? "not counted " : "") + (rRes > 0 ? "✅ WIN " : "❌ LOSS ") + (rRes >= 0 ? "+" : "") + str.tostring(rRes, "#.0") + "R", style = rRes > 0 ? label.style_label_down : label.style_label_up, color = tExcl ? color.new(color.gray, 50) : rRes > 0 ? color.new(color.green, 0) : color.new(color.red, 0), textcolor = color.white, size = size.small)
     lastClosed := strategy.closedtrades
 // ═════════ CONTINUATION trade (⑩): at the 9:29 close, with the bias, stop beyond the recent swing, target contRR ═════════
 float cLo = ta.lowest(low, contLen)
@@ -514,9 +499,7 @@ if contOn and tradesOn and histOK and sesStart and mn == 569 and math.abs(bScore
         strategy.entry("C", cd == 1 ? strategy.long : strategy.short, qty = cq, comment = "")
         strategy.exit("CX", "C", stop = cst, limit = ctp)
         if showTrades
-            label.new(bar_index + 1, cd == 1 ? low : high, "CONTINUATION " + (cd == 1 ? "BUY" : "SELL") + " · bias " + (bScore > 0 ? "+" : "") + str.tostring(bScore) + " · " + str.tostring(contRR) + "R",
-                 style = cd == 1 ? label.style_label_up : label.style_label_down, color = color.new(color.blue, 10), textcolor = color.white, size = size.small,
-                 tooltip = "Entry " + str.tostring(close, format.mintick) + " (9:29 close)\nStop " + str.tostring(cst, format.mintick) + " (" + str.tostring(contLen) + "-min swing)\nTarget " + str.tostring(ctp, format.mintick) + "\nSize " + str.tostring(cq))
+            label.new(bar_index + 1, cd == 1 ? low : high, "CONTINUATION " + (cd == 1 ? "BUY" : "SELL") + " · bias " + (bScore > 0 ? "+" : "") + str.tostring(bScore) + " · " + str.tostring(contRR) + "R", style = cd == 1 ? label.style_label_up : label.style_label_down, color = color.new(color.blue, 10), textcolor = color.white, size = size.small, tooltip = "Entry " + str.tostring(close, format.mintick) + " (9:29 close)\nStop " + str.tostring(cst, format.mintick) + " (" + str.tostring(contLen) + "-min swing)\nTarget " + str.tostring(ctp, format.mintick) + "\nSize " + str.tostring(cq))
             slBox := box.new(bar_index + 1, math.max(close, cst), bar_index + 2, math.min(close, cst), border_color = color.new(color.red, 40), bgcolor = color.new(color.red, 80))
             tpBox := box.new(bar_index + 1, math.max(close, ctp), bar_index + 2, math.min(close, ctp), border_color = color.new(color.blue, 30), bgcolor = color.new(color.blue, 82))
         tEntry := close
@@ -550,8 +533,7 @@ if tradesOn and srcOK and ((lng and onLong) or (sht and onShort)) and inSes and 
     bool isExt = extMode != "Treat as normal" and not na(rr) and (math.abs(fair - close) > extPts or rr > extRR)
     bool extSkip = isExt and extMode == "Don't take (mark only)"
     if extSkip and rr >= minR * 0.999 and showTrades
-        label.new(bar_index, dr == 1 ? low : high, "⚠ EXTENDED, not taken (" + str.tostring(math.abs(fair - close), "#") + " pts · " + str.tostring(rr, "#.0") + "R)",
-             style = dr == 1 ? label.style_label_up : label.style_label_down, color = color.new(color.purple, 40), textcolor = color.white, size = size.tiny)
+        label.new(bar_index, dr == 1 ? low : high, "⚠ EXTENDED, not taken (" + str.tostring(math.abs(fair - close), "#") + " pts · " + str.tostring(rr, "#.0") + "R)", style = dr == 1 ? label.style_label_up : label.style_label_down, color = color.new(color.purple, 40), textcolor = color.white, size = size.tiny)
     if not na(rr) and rr >= minR * 0.999 and not extSkip
         float qty = math.min(maxQty, riskUsd / (risk * syminfo.pointvalue))
         qty := syminfo.type == "futures" ? math.max(1, math.floor(qty)) : math.round(qty, 4)
@@ -568,9 +550,7 @@ if tradesOn and srcOK and ((lng and onLong) or (sht and onShort)) and inSes and 
         bool isExcl = str.length(exclList) > 0 and str.contains("," + str.replace_all(str.replace_all(exclList, " ", ""), ";", ",") + ",", "," + tNum + ",")
         revLock := true
         if showTrades
-            label.new(bar_index, dr == 1 ? low : high, dKey + " #" + str.tostring(dayN) + "  " + (isExcl ? "(not counted) " : "") + (isExt ? "⚠ EXTENDED " : "") + (dr == 1 ? "BUY" : "SELL") + " → fair " + str.tostring(rr, "#.0") + "R",
-                 style = dr == 1 ? label.style_label_up : label.style_label_down, color = isExcl ? color.new(color.gray, 40) : isExt ? color.new(color.purple, 10) : dr == 1 ? color.new(color.teal, 10) : color.new(color.red, 10), textcolor = color.white, size = size.small,
-                 tooltip = "Displacement toward fair price\nEntry " + str.tostring(close, format.mintick) + "\nStop " + str.tostring(stp, format.mintick) + " (" + how + ")\nTarget (fair) " + str.tostring(fair, format.mintick) + "\nSize " + str.tostring(qty))
+            label.new(bar_index, dr == 1 ? low : high, dKey + " #" + str.tostring(dayN) + "  " + (isExcl ? "(not counted) " : "") + (isExt ? "⚠ EXTENDED " : "") + (dr == 1 ? "BUY" : "SELL") + " → fair " + str.tostring(rr, "#.0") + "R", style = dr == 1 ? label.style_label_up : label.style_label_down, color = isExcl ? color.new(color.gray, 40) : isExt ? color.new(color.purple, 10) : dr == 1 ? color.new(color.teal, 10) : color.new(color.red, 10), textcolor = color.white, size = size.small, tooltip = "Displacement toward fair price\nEntry " + str.tostring(close, format.mintick) + "\nStop " + str.tostring(stp, format.mintick) + " (" + how + ")\nTarget (fair) " + str.tostring(fair, format.mintick) + "\nSize " + str.tostring(qty))
         slBox := not showTrades ? na : box.new(bar_index, math.max(close, stp), bar_index + 1, math.min(close, stp), border_color = isExcl ? color.new(color.gray, 60) : color.new(color.red, 40), bgcolor = isExcl ? color.new(color.gray, 92) : color.new(color.red, 80), text = boxText ? "SL " + str.tostring(stp, format.mintick) + " (" + how + ")" : "", text_color = color.white, text_size = size.tiny, text_halign = text.align_left)
         tpBox := not showTrades ? na : box.new(bar_index, math.max(close, fair), bar_index + 1, math.min(close, fair), border_color = isExcl ? color.new(color.gray, 60) : isExt ? color.new(color.purple, 30) : color.new(color.green, 40), bgcolor = isExcl ? color.new(color.gray, 92) : isExt ? color.new(color.purple, 85) : color.new(color.green, 80), text = boxText ? "TP fair " + str.tostring(fair, format.mintick) + " · " + str.tostring(rr, "#.0") + "R" : "", text_color = color.white, text_size = size.tiny, text_halign = text.align_left)
         tEntry := close
