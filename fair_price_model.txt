@@ -1,16 +1,15 @@
 //@version=6
-// Fair Price Reversion model (Cole, 2026-12-03) — separate from ★ MAIN.
-// Fair price times (New York): 2:59 AM, 8:29 AM, 9:29 AM (day session start), 1:59 PM, 5:59 PM (evening start = first candle, market reopens 6 PM), 7:59 PM.
-// Fair price is valid only if price hasn't run away by the 5th minute (close of minute 5 within "Valid if within" pts).
-// Entry: a DISPLACEMENT candle moving back TOWARD fair price from beyond it (body ≥ K × the average of the last 20 bodies, closing in its
-// outer 25%). Enter at its close; stop just beyond the candle; take-profit = fair price, ONLY if it is ≥ the minimum R (TP > SL, Cole's rule).
-// Max trades per session, one at a time; flat at the session end. Size: risk $ ÷ (stop pts × point value).
-// Fair price MOVES (Cole): after 15 min of sideways trading ≥ 30 pts away it becomes the new fair price; 20:00 (Asia open) resets it.
-// 4-year NQ test (vault: Research/2026-12-03 Fair price reversion model): DAY with moving fair price +0.20 / +0.09 / −0.04R per trade
-// (2023-24 / 2025 / 2026); fixed 9:30 fair price lost in 2025-26; EVENING ≈ break-even. Not a proven edge — judge it with the scoreboard + your log.
-// ⑨ Day bias (2026-12-07): daily trend + previous day + last 5 min + pre-market run-in, scored at 9:29 / 5:59 PM / 7:59 PM.
-//    4-yr test: only the last-5-minutes factor held in every period; "Show only" by default (no trade changes).
-// Chart: NQ1! / MNQ1! (or Vest NDX perp) 1-minute, extended hours ON. Simulation only.
+// Fair Price Reversion model (Cole, updated 2026-12-07) — separate from ★ MAIN. Simulation only.
+// FAIR PRICE: close of the 9:29 AM, 5:59 PM (first evening candle) and 7:59 PM candles (② "MAIN fair prices only"; turn it off for
+//   2:59 AM / 8:29 AM / 1:59 PM / hourly / your own times). Calculated at that candle's close, drawn from the next candle (9:30).
+//   Valid only if the 5th-minute close is within "valid" pts. NEW FAIR after 15 min sideways ≥ 30 pts away; RE-CHECK after losses that never came close.
+// REVERSION TRADE: displacement candle back toward fair price → target = fair price, stop beyond the last swing high/low.
+//   If that stop makes the target smaller than 1R, NO trade. If the R:R is ≥ 2.5, the stop is moved out so it is 2R (⑦, optional).
+// CONTINUATION TRADE (⑩): at the 9:29 close, WITH the ⑨ day-bias score (daily trend, previous day, last 5 min, pre-market run-in),
+//   stop beyond the 20-min swing, target 2R, flat at 4 PM. Own scoreboard line.
+// 4-year NQ tests (vault Research 2026-12-03 / 2026-12-07): reversion (swing stop) −0.00 / −0.07 / +0.16R per trade (2023-24 / 2025 / 2026);
+//   continuation with score ≥ 1: +0.06 / +0.09 / +0.09R. Small edges, not proven — judge with the scoreboard + your log.
+// Chart: NQ1! / MNQ1! (or Vest NDX perp) 1-minute, extended hours ON.
 strategy("Fair Price Reversion", "FAIR PRICE", overlay = true, initial_capital = 50000, max_labels_count = 500, max_lines_count = 200,
      commission_type = strategy.commission.cash_per_contract, commission_value = 1, process_orders_on_close = true,
      margin_long = 5, margin_short = 5, max_boxes_count = 500, max_bars_back = 500)
@@ -626,7 +625,7 @@ if showScore and barstate.islast
         table.cell(sb, 0, 12, "Bias now", text_color = color.white, text_size = size.small)
         table.cell(sb, 1, 12, bTxt + (biasMode == "Show the bias only" ? " (shown only)" : ""), text_color = bias == 1 ? color.lime : bias == -1 ? color.red : color.gray, text_size = size.small)
     table.cell(sb, 0, 7, "4-yr test", text_color = color.gray, text_size = size.tiny)
-    table.cell(sb, 1, 7, "day: +0.05R/trade, + in all 3 periods", text_color = color.gray, text_size = size.tiny)
+    table.cell(sb, 1, 7, "reversion −0.00 / −0.07 / +0.16R · continuation +0.06 / +0.09 / +0.09R (2023-24 / 25 / 26)", text_color = color.gray, text_size = size.tiny)
 
 // ⚡ marks as plotted shapes (no 500-label limit, so every past day keeps its marks)
 bool dispOn = showDisp and dispSize == "Small ⚡ (hover for details)" and inSes and tradeOK and k >= 5 and not na(fair)
