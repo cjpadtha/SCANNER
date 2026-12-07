@@ -101,6 +101,9 @@ useLevel  = input.bool(false, "2) Nearest support / resistance", inline = "lv", 
 pivLen    = input.int(3, "pivot strength", minval = 1, inline = "lv", group = g7)
 use11     = input.bool(false, "3) 1:1 (same distance as the target)", group = g7, tooltip = "Off (default) = if the swing stop is too far for the target, the trade is skipped (Cole's rule). On = the stop is squeezed to fit instead.")
 buf       = input.float(2, "Stop buffer (pts)", minval = 0, group = g7)
+widenOn   = input.bool(true, "Big R:R → give the stop more room", inline = "wd", group = g7, tooltip = "If the stop above gives a big R:R (target far away vs a tight stop), the stop is moved further away so the R:R is exactly the 'to' value. Fewer tight stop-outs, smaller wins. 4-yr NQ test (2.5 → 2R): won 36% instead of 32%, avg win +1.71R instead of +2.18R. Day −0.04 / −0.06 / +0.11R per trade vs −0.00 / −0.07 / +0.16R without it (slightly worse); evening −0.01 / −0.00 / +0.03R vs −0.15 / −0.14 / +0.08R (better in 2 of 3).")
+widenAt   = input.float(2.5, "if R:R ≥", minval = 1.5, step = 0.5, inline = "wd", group = g7)
+widenTo   = input.float(2.0, "→ make it", minval = 1.0, step = 0.5, inline = "wd", group = g7)
 
 g8 = "⑧ What to show"
 showTrades = input.bool(true, "Trade boxes + BUY / SELL tags", group = g8)
@@ -375,6 +378,9 @@ f_stop(int dr) =>
         if na(st) and use11
             st := close - dr * tgtD / math.max(minR, 1.0)
             how := "1:1"
+        if widenOn and not na(st) and math.abs(close - st) > 0 and tgtD / math.abs(close - st) >= widenAt and widenTo < widenAt
+            st := close - dr * tgtD / widenTo
+            how := how + " → widened to " + str.tostring(widenTo) + "R"
     [st, how]
 [stL, howL] = f_stop(1)
 [stS, howS] = f_stop(-1)
