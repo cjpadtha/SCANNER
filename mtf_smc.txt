@@ -212,7 +212,7 @@ manageZones(array<box> arr, bool isBull, bool shrink, bool closeBreak, array<lin
             b   = arr.get(i)
             top = b.get_top()
             bot = b.get_bottom()
-            done = isBull ? (closeBreak ? close < bot : low <= bot) : (closeBreak ? close > top : high >= top)
+            done = barstate.isconfirmed and (isBull ? (closeBreak ? close < bot : low <= bot) : (closeBreak ? close > top : high >= top))
             b.set_right(bar_index)
             if mids.size() > i
                 mids.get(i).set_x2(bar_index)
@@ -340,8 +340,8 @@ if showRB
 // FAIR VALUE GAPS
 // 3-candle imbalance, wick to wick: bullish = candle 1's HIGH (wick top) up to candle 3's LOW (wick bottom); bearish = candle 1's LOW down to candle 3's HIGH.
 // Candle 2 is the displacement candle in between. The box starts on candle 1; dotted middle line = 50% of the gap.
-// gap at least `fvgAtr` × ATR(14). The box stays fixed where it formed (wicks into it don't move or shrink it).
-if showFVG
+// gap at least `fvgAtr` × ATR(14). Drawn when candle 3 CLOSES (no flicker on the live candle); zones are removed only on a closed candle. The box stays fixed where it formed (wicks into it don't move or shrink it).
+if showFVG and barstate.isconfirmed
     if low > high[2] and close[1] > high[2] and (low - high[2]) >= atr * fvgAtr
         pushFVG(bullFVG, bullMid, bar_index - 2, low, high[2], true, fvgMax)
     if high < low[2] and close[1] < low[2] and (low[2] - high) >= atr * fvgAtr
