@@ -61,6 +61,7 @@ gF = "Fair value gaps (chart TF) — dashed border"
 showFVG = input.bool(true, "Show", group = gF)
 fvgAtr  = input.float(0.5, "Min gap size (× ATR 14)", minval = 0, step = 0.05, group = gF)
 fvgMax  = input.int(3, "Max active per side", minval = 1, maxval = 30, group = gF)
+fvgMidT = input.int(30, "FVG middle line transparency (100 = hidden)", minval = 0, maxval = 100, group = gF)
 fvgEnd  = input.string("A candle CLOSES through the far side", "FVG is removed when", options = ["A candle CLOSES through the far side", "A wick goes all the way through it"], group = gF, tooltip = "The FVG box never moves or shrinks: wicks into it leave it exactly where it formed.")
 
 keepBroken = input.bool(false, "Keep broken / filled zones on chart (faded)", group = "Zones")
@@ -193,7 +194,7 @@ drawStruct(string nm, bool show, float sh, float sl, int shT, int slT, int shTy,
     newBrk
 
 // Zone bookkeeping: extend active zones, retire broken / filled ones.
-manageZones(array<box> arr, bool isBull, bool shrink, bool closeBreak) =>
+manageZones(array<box> arr, bool isBull, bool shrink, bool closeBreak, array<line> mids) =>
     if arr.size() > 0
         for i = arr.size() - 1 to 0
             b   = arr.get(i)
@@ -201,8 +202,16 @@ manageZones(array<box> arr, bool isBull, bool shrink, bool closeBreak) =>
             bot = b.get_bottom()
             done = isBull ? (closeBreak ? close < bot : low <= bot) : (closeBreak ? close > top : high >= top)
             b.set_right(bar_index)
+            if mids.size() > i
+                mids.get(i).set_x2(bar_index)
             if done
                 arr.remove(i)
+                if mids.size() > i
+                    ml = mids.remove(i)
+                    if keepBroken
+                        ml.set_color(color.new(color.gray, 85))
+                    else
+                        ml.delete()
                 if keepBroken
                     b.set_bgcolor(color.new(color.gray, 95))
                     b.set_border_color(color.new(color.gray, 85))
@@ -220,6 +229,15 @@ pushCap(array<box> arr, box b, int cap) =>
     if arr.size() > cap
         old = arr.shift()
         old.delete()
+    true
+
+// FVG with its middle line (50% level); the line is kept in a list parallel to the boxes
+pushFVG(array<box> arr, array<line> mids, int left, float top, float bot, bool isBull, int cap) =>
+    arr.push(newZone(left, top, bot, "FVG", isBull))
+    mids.push(line.new(left, (top + bot) / 2, bar_index, (top + bot) / 2, color = color.new(isBull ? bullC : bearC, fvgMidT), style = line.style_dotted, width = 1))
+    if arr.size() > cap
+        arr.shift().delete()
+        mids.shift().delete()
     true
 
 // OB  = solid fill (green bull / red bear), no outline  →  ★ HP OB = brighter fill + thick yellow border
@@ -275,13 +293,16 @@ var array<box> bullRB  = array.new<box>()
 var array<box> bearRB  = array.new<box>()
 var array<box> bullFVG = array.new<box>()
 var array<box> bearFVG = array.new<box>()
+var array<line> bullMid = array.new<line>()
+var array<line> bearMid = array.new<line>()
+var array<line> noMid   = array.new<line>()
 
-manageZones(bullOB,  true,  false, true)
-manageZones(bearOB,  false, false, true)
-manageZones(bullRB,  true,  false, true)
-manageZones(bearRB,  false, false, true)
-manageZones(bullFVG, true,  false, fvgEnd == "A candle CLOSES through the far side")
-manageZones(bearFVG, false, false, fvgEnd == "A candle CLOSES through the far side")
+manageZones(bullOB,  true,  false, true, noMid)
+manageZones(bearOB,  false, false, true, noMid)
+manageZones(bullRB,  true,  false, true, noMid)
+manageZones(bearRB,  false, false, true, noMid)
+manageZones(bullFVG, true,  false, fvgEnd == "A candle CLOSES through the far side", bullMid)
+manageZones(bearFVG, false, false, fvgEnd == "A candle CLOSES through the far side", bearMid)
 
 atr = ta.atr(14)
 
@@ -304,13 +325,14 @@ if showRB
             pushCap(bullRB, newZone(bar_index - k, bodyBot, low[k], "RB", true), rbMax)
 
 // FAIR VALUE GAPS
-// 3-candle imbalance: bullish when candle 3's low is above candle 1's high (bearish mirror),
+// 3-candle imbalance, wick to wick: bullish = candle 1's HIGH (wick top) up to candle 3's LOW (wick bottom); bearish = candle 1's LOW down to candle 3's HIGH.
+// Candle 2 is the displacement candle in between. The box starts on candle 1; dotted middle line = 50% of the gap.
 // gap at least `fvgAtr` × ATR(14). The box stays fixed where it formed (wicks into it don't move or shrink it).
 if showFVG
     if low > high[2] and close[1] > high[2] and (low - high[2]) >= atr * fvgAtr
-        pushCap(bullFVG, newZone(bar_index - 1, low, high[2], "FVG", true), fvgMax)
+        pushFVG(bullFVG, bullMid, bar_index - 2, low, high[2], true, fvgMax)
     if high < low[2] and close[1] < low[2] and (low[2] - high) >= atr * fvgAtr
-        pushCap(bearFVG, newZone(bar_index - 1, low[2], high, "FVG", false), fvgMax)
+        pushFVG(bearFVG, bearMid, bar_index - 2, low[2], high, false, fvgMax)
 
 // ORDER BLOCKS
 // Created when chart-TF structure breaks (BOS or CHoCH).
