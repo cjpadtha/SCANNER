@@ -7,6 +7,7 @@
 //  NEW: ★ HIGH-PROBABILITY order blocks = an OB with confluence: a 4H / 15m swing high or low (HTF support / resistance)
 //       inside or next to it, and/or a same-direction FVG, and/or a same-direction rejection block overlapping it.
 //       Yellow thick border + "★ HP" tag listing the reasons, an alert when it forms and when price first comes back to it.
+//  NEW: key levels: last 4H and 15m candle high / low (or rolling), today's high / low, yesterday's (optional), opening 15-minute range.
 //  Every statement is on ONE line (pastes without the CE10156 line-continuation error).
 //  Non-repainting: HTF values only update after the HTF candle closes.
 //  Vault note: FVGs tested ≈ coin flip on NQ; this is a context / marking tool, not a proven edge.
@@ -63,6 +64,17 @@ fvgAtr  = input.float(0.5, "Min gap size (× ATR 14)", minval = 0, step = 0.05, 
 fvgMax  = input.int(3, "Max active per side", minval = 1, maxval = 30, group = gF)
 fvgMidT = input.int(30, "FVG middle line transparency (100 = hidden)", minval = 0, maxval = 100, group = gF)
 fvgEnd  = input.string("A candle CLOSES through the far side", "FVG is removed when", options = ["A candle CLOSES through the far side", "A wick goes all the way through it"], group = gF, tooltip = "The FVG box never moves or shrinks: wicks into it leave it exactly where it formed.")
+
+gK = "Key levels (no confirmation needed)"
+showRec = input.bool(true, "Last 4H and 15m candle high / low", group = gK)
+recMode = input.string("Last completed candle", "…which high / low", options = ["Last completed candle", "Rolling (last 4 hours / last 15 minutes)"], group = gK, tooltip = "Last completed candle = the high and low of the most recent finished 4H (and 15m) candle. Rolling = the highest high and lowest low of the last 4 hours (and 15 minutes), updated every candle.")
+showDay = input.bool(true, "Today's high / low", group = gK)
+dayMode = input.string("Regular session (from 9:30 AM)", "…the day starts at", options = ["Regular session (from 9:30 AM)", "Futures day (from 6 PM)", "Midnight (New York)"], group = gK)
+showPD  = input.bool(false, "Yesterday's high / low (same day start)", group = gK)
+showOR  = input.bool(true, "Opening 15-minute range (9:30–9:45 New York)", group = gK)
+orFill  = input.bool(true, "…shade the opening range", group = gK)
+keyC    = input.color(color.new(color.white, 0), "Day / 4H / 15m level colour", group = gK)
+orC     = input.color(color.new(color.orange, 0), "Opening range colour", group = gK)
 
 keepBroken = input.bool(false, "Keep broken / filled zones on chart (faded)", group = "Zones")
 
@@ -434,6 +446,81 @@ markHP(array<box> obs, bool isBull, array<box> fvgs, array<box> rbs) =>
     hit
 hpBullHit = markHP(bullOB, true, bullFVG, bullRB)
 hpBearHit = markHP(bearOB, false, bearFVG, bearRB)
+
+// ── KEY LEVELS: last 4H / 15m candle, today's high / low, opening 15-minute range ──
+string NY = "America/New_York"
+int nyMin = hour(time, NY) * 60 + minute(time, NY)
+bool inRTH = nyMin >= 570 and nyMin < 960
+bool dStart = dayMode == "Regular session (from 9:30 AM)" ? (inRTH and not inRTH[1]) : dayMode == "Futures day (from 6 PM)" ? (nyMin >= 1080 and not (nyMin[1] >= 1080)) : dayofmonth(time, NY) != dayofmonth(time[1], NY)
+var float dH = na
+var float dL = na
+var int   dT = na
+var float pdH = na
+var float pdL = na
+var int   pdT = na
+if dStart
+    pdH := dH
+    pdL := dL
+    pdT := dT
+    dH := high
+    dL := low
+    dT := time
+else if not na(dH) and (dayMode != "Regular session (from 9:30 AM)" or inRTH)
+    dH := math.max(dH, high)
+    dL := math.min(dL, low)
+bool orBar = nyMin >= 570 and nyMin < 585
+var float orH = na
+var float orL = na
+var int   orT = na
+if orBar and not (nyMin[1] >= 570 and nyMin[1] < 585)
+    orH := high
+    orL := low
+    orT := time
+else if orBar and not na(orH)
+    orH := math.max(orH, high)
+    orL := math.min(orL, low)
+[k4H, k4L, k4T] = request.security(syminfo.tickerid, tfH, [high[1], low[1], time[1]], lookahead = barmerge.lookahead_on)
+[k15H, k15L, k15T] = request.security(syminfo.tickerid, tfM, [high[1], low[1], time[1]], lookahead = barmerge.lookahead_on)
+int nBH = math.min(499, math.max(1, int(math.round(timeframe.in_seconds(tfH) / timeframe.in_seconds()))))
+int nBM = math.min(499, math.max(1, int(math.round(timeframe.in_seconds(tfM) / timeframe.in_seconds()))))
+float r4H = ta.highest(high, nBH)
+float r4L = ta.lowest(low, nBH)
+float r15H = ta.highest(high, nBM)
+float r15L = ta.lowest(low, nBM)
+var array<line>  keyL = array.new<line>()
+var array<label> keyB = array.new<label>()
+var box orBox = na
+keyLine(int x1, float y, string txt, color c, int w, string st) =>
+    if not na(y) and not na(x1)
+        keyL.push(line.new(x1, y, time, y, xloc.bar_time, extend = extend.right, color = c, width = w, style = st))
+        keyB.push(label.new(time, y, txt + " " + str.tostring(y, format.mintick), xloc.bar_time, style = label.style_label_left, color = #00000000, textcolor = c, size = size.tiny))
+    true
+if barstate.islast
+    for l in keyL
+        l.delete()
+    keyL.clear()
+    for b in keyB
+        b.delete()
+    keyB.clear()
+    box.delete(orBox)
+    orBox := na
+    bool roll = recMode != "Last completed candle"
+    if showRec
+        keyLine(roll ? time[nBH - 1] : k4T, roll ? r4H : k4H, nmH + (roll ? " rolling high" : " candle high"), keyC, 2, line.style_dashed)
+        keyLine(roll ? time[nBH - 1] : k4T, roll ? r4L : k4L, nmH + (roll ? " rolling low" : " candle low"), keyC, 2, line.style_dashed)
+        keyLine(roll ? time[nBM - 1] : k15T, roll ? r15H : k15H, nmM + (roll ? " rolling high" : " candle high"), color.new(keyC, 35), 1, line.style_dashed)
+        keyLine(roll ? time[nBM - 1] : k15T, roll ? r15L : k15L, nmM + (roll ? " rolling low" : " candle low"), color.new(keyC, 35), 1, line.style_dashed)
+    if showDay
+        keyLine(dT, dH, "Day high", keyC, 2, line.style_solid)
+        keyLine(dT, dL, "Day low", keyC, 2, line.style_solid)
+    if showPD
+        keyLine(pdT, pdH, "Yesterday high", color.new(keyC, 20), 1, line.style_dotted)
+        keyLine(pdT, pdL, "Yesterday low", color.new(keyC, 20), 1, line.style_dotted)
+    if showOR and not na(orH)
+        keyLine(orT, orH, "OR15 high", orC, 2, line.style_solid)
+        keyLine(orT, orL, "OR15 low", orC, 2, line.style_solid)
+        if orFill
+            orBox := box.new(orT, orH, orT + 15 * 60000, orL, xloc = xloc.bar_time, border_color = color.new(orC, 100), bgcolor = color.new(orC, 88), text = "OR15", text_size = size.tiny, text_color = color.new(orC, 20), text_halign = text.align_left, text_valign = text.align_top)
 
 // ── Trend table (compact) ───────────────────────────────────────────────────
 trendTxt(int t) => t == 1 ? "▲" : t == -1 ? "▼" : "–"
