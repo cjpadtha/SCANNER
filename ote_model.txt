@@ -42,6 +42,7 @@ gV = "Style"
 longC  = input.color(color.new(#26a69a, 0), "Long colour", group = gV)
 shortC = input.color(color.new(#ef5350, 0), "Short colour", group = gV)
 showStats = input.bool(true, "Show results table", group = gV)
+ext = input.int(25, "Extend zone / trade lines this many candles past the last candle", minval = 0, maxval = 400, group = gV)
 
 // ── Higher-timeframe trend (same rules as MTF SMC) ──
 trendOf(int n) =>
@@ -163,9 +164,9 @@ if barstate.isconfirmed
             tgtLn.set_x2(bar_index)
             pos := 0
         else
-            entLn.set_x2(bar_index)
-            stpLn.set_x2(bar_index)
-            tgtLn.set_x2(bar_index)
+            entLn.set_x2(bar_index + ext)
+            stpLn.set_x2(bar_index + ext)
+            tgtLn.set_x2(bar_index + ext)
     // a waiting limit order
     if dir != 0 and pos == 0
         float leg = math.abs(legY - legX)
@@ -191,25 +192,30 @@ if barstate.isconfirmed
                 tgt := tgtMode == "Leg high / low" ? legY : tgtMode == "-27% extension" ? legY + dir * 0.27 * leg : e + dir * 2 * risk
                 lastDay := dk
                 color c = dir == 1 ? longC : shortC
-                entLn := line.new(bar_index, ent, bar_index, ent, color = c, width = 2)
-                stpLn := line.new(bar_index, stp, bar_index, stp, color = color.new(shortC, 0), style = line.style_dashed)
-                tgtLn := line.new(bar_index, tgt, bar_index, tgt, color = color.new(longC, 0), style = line.style_dashed)
+                entLn := line.new(bar_index, ent, bar_index + ext, ent, color = c, width = 2)
+                stpLn := line.new(bar_index, stp, bar_index + ext, stp, color = color.new(shortC, 0), style = line.style_dashed)
+                tgtLn := line.new(bar_index, tgt, bar_index + ext, tgt, color = color.new(longC, 0), style = line.style_dashed)
                 label.new(bar_index, ent, (dir == 1 ? "OTE LONG " : "OTE SHORT ") + str.tostring(ent, format.mintick) + (hasF ? " +FVG" : "") + (hasO ? " +OB" : "") + (smtOK ? " +SMT" : ""), style = dir == 1 ? label.style_label_up : label.style_label_down, color = c, textcolor = color.white, size = size.small)
                 alert("OTE model: " + (dir == 1 ? "LONG" : "SHORT") + " filled at " + str.tostring(ent, format.mintick) + ", stop " + str.tostring(stp, format.mintick) + ", target " + str.tostring(tgt, format.mintick) + " · " + syminfo.ticker, alert.freq_once_per_bar_close)
                 if pos == 1 ? low <= stp : high >= stp
                     nTr += 1
                     sumR += -1.0
                     label.new(bar_index, pos == 1 ? low : high, "-1R", style = pos == 1 ? label.style_label_up : label.style_label_down, color = color.new(shortC, 20), textcolor = color.white, size = size.tiny)
+                    entLn.set_x2(bar_index)
+                    stpLn.set_x2(bar_index)
+                    tgtLn.set_x2(bar_index)
                     pos := 0
             dir := 0
+            box.set_right(zoneBx, bar_index)
         else if cancel
             dir := 0
+            box.set_right(zoneBx, bar_index)
             box.set_bgcolor(zoneBx, color.new(color.gray, 94))
             box.set_border_color(zoneBx, color.new(color.gray, 80))
         else
             legY := dir == 1 ? math.max(legY, high) : math.min(legY, low)
             float lg = math.abs(legY - legX)
-            box.set_right(zoneBx, bar_index)
+            box.set_right(zoneBx, bar_index + ext)
             box.set_top(zoneBx, dir == 1 ? legY - zLo * lg : legY + zHi * lg)
             box.set_bottom(zoneBx, dir == 1 ? legY - zHi * lg : legY + zLo * lg)
     // a new aligned 1m break arms a setup
@@ -245,7 +251,7 @@ if barstate.isconfirmed
         smtOK := smtAt(ll, brk)
         float lg = math.abs(legY - legX)
         color c = brk == 1 ? longC : shortC
-        zoneBx := box.new(bar_index, brk == 1 ? legY - zLo * lg : legY + zHi * lg, bar_index, brk == 1 ? legY - zHi * lg : legY + zLo * lg, border_color = color.new(c, 50), bgcolor = color.new(c, 85), text = "OTE " + (brk == 1 ? "buy" : "sell") + " zone", text_size = size.tiny, text_color = color.new(c, 10), text_halign = text.align_left)
+        zoneBx := box.new(bar_index, brk == 1 ? legY - zLo * lg : legY + zHi * lg, bar_index + ext, brk == 1 ? legY - zHi * lg : legY + zLo * lg, border_color = color.new(c, 50), bgcolor = color.new(c, 85), text = "OTE " + (brk == 1 ? "buy" : "sell") + " zone", text_size = size.tiny, text_color = color.new(c, 10), text_halign = text.align_left)
         alert("OTE model: " + (brk == 1 ? "bullish" : "bearish") + " break with trends aligned, waiting for the OTE retrace · " + syminfo.ticker, alert.freq_once_per_bar_close)
 
 // ── Results table (chart history only; no costs) ──
