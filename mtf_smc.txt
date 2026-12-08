@@ -81,6 +81,7 @@ keyC    = input.color(color.new(color.white, 0), "Day / 4H / 15m level colour", 
 orC     = input.color(color.new(color.orange, 0), "Opening range colour", group = gK)
 
 mergeHP = input.bool(true, "Hide FVGs / RBs sitting fully inside a ★ OB (already named in its tag)", group = "Zones")
+zExt = input.int(25, "Extend zones this many candles past the last candle", minval = 0, maxval = 400, group = "Zones")
 keepBroken = input.bool(false, "Keep broken / filled zones on chart (faded)", group = "Zones")
 
 // one colour, different strength per timeframe
@@ -218,9 +219,9 @@ manageZones(array<box> arr, bool isBull, bool shrink, bool closeBreak, array<lin
             top = b.get_top()
             bot = b.get_bottom()
             done = barstate.isconfirmed and (isBull ? (closeBreak ? close < bot : low <= bot) : (closeBreak ? close > top : high >= top))
-            b.set_right(bar_index)
+            b.set_right(done ? bar_index : bar_index + zExt)
             if mids.size() > i
-                mids.get(i).set_x2(bar_index)
+                mids.get(i).set_x2(done ? bar_index : bar_index + zExt)
             if done
                 arr.remove(i)
                 if mids.size() > i
@@ -260,13 +261,13 @@ newZone(int left, float top, float bot, string kind, bool isBull) =>
     bcl = hid ? color.new(zc, 100) : kind == "RB" ? color.new(zc, 45) : color.new(zc, 100)
     bs  = kind == "RB" ? line.style_dotted : line.style_dashed
     txt = hid ? "" : (isBull ? "▲ " : "▼ ") + kind
-    box.new(left, top, bar_index, bot, border_color = bcl, border_style = bs, border_width = 1, bgcolor = bg, text = txt, text_size = size.tiny, text_color = color.new(zc, 10), text_halign = text.align_left, text_valign = text.align_center)
+    box.new(left, top, bar_index + zExt, bot, border_color = bcl, border_style = bs, border_width = 1, bgcolor = bg, text = txt, text_size = size.tiny, text_color = color.new(zc, 10), text_halign = text.align_left, text_valign = text.align_center)
 
 // FVG with its middle line (50% level); the line is kept in a list parallel to the boxes
 pushFVG(array<box> arr, array<line> mids, array<bool> pier, int left, float top, float bot, bool isBull, int cap) =>
     arr.push(newZone(left, top, bot, "FVG", isBull))
     pier.push(false)
-    mids.push(line.new(left, (top + bot) / 2, bar_index, (top + bot) / 2, color = color.new(isBull ? bullC : bearC, fvgMidT), style = line.style_dotted, width = 1))
+    mids.push(line.new(left, (top + bot) / 2, bar_index + zExt, (top + bot) / 2, color = color.new(isBull ? bullC : bearC, fvgMidT), style = line.style_dotted, width = 1))
     if arr.size() > cap
         arr.shift().delete()
         mids.shift().delete()
@@ -283,8 +284,8 @@ manageFVG(array<box> arr, array<line> mids, array<bool> pier, bool isBull, array
             b = arr.get(i)
             top = b.get_top()
             bot = b.get_bottom()
-            b.set_right(bar_index)
-            mids.get(i).set_x2(bar_index)
+            b.set_right(bar_index + zExt)
+            mids.get(i).set_x2(bar_index + zExt)
             if barstate.isconfirmed
                 bool wickThru = isBull ? low < bot : high > top
                 bool closeThru = isBull ? close < bot : close > top
@@ -310,6 +311,8 @@ manageFVG(array<box> arr, array<line> mids, array<bool> pier, bool isBull, array
                     else
                         brk += 1
                         if keepBroken
+                            b.set_right(bar_index)
+                            ml.set_x2(bar_index)
                             b.set_bgcolor(color.new(color.gray, 95))
                             b.set_border_color(color.new(color.gray, 85))
                             b.set_text_color(color.new(color.gray, 70))
