@@ -1,0 +1,460 @@
+//@version=6
+// ─────────────────────────────────────────────────────────────────────────────
+//  MTF Market Structure + Order Blocks / Rejection Blocks / FVGs (Cole, updated 2026-12-08 by Claude)
+//  • 4H, 15m and chart-timeframe (use a 1–5m chart) swing highs / lows, HH / HL / LH / LL, BOS and CHoCH
+//  • Order blocks, rejection blocks and fair value gaps on the chart timeframe
+//  NEW: every zone is coloured bullish (green, ▲ Bull) or bearish (red, ▼ Bear).
+//  NEW: ★ HIGH-PROBABILITY order blocks = an OB with confluence: a 4H / 15m swing high or low (HTF support / resistance)
+//       inside or next to it, and/or a same-direction FVG, and/or a same-direction rejection block overlapping it.
+//       Yellow thick border + "★ HP" tag listing the reasons, an alert when it forms and when price first comes back to it.
+//  Every statement is on ONE line (pastes without the CE10156 line-continuation error).
+//  Non-repainting: HTF values only update after the HTF candle closes.
+//  Vault note: FVGs tested ≈ coin flip on NQ; this is a context / marking tool, not a proven edge.
+// ─────────────────────────────────────────────────────────────────────────────
+indicator("MTF Market Structure + OB / RB / FVG", shorttitle = "MTF SMC", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500, max_bars_back = 500)
+
+// ── Inputs ───────────────────────────────────────────────────────────────────
+gC = "Style"
+baseC   = input.color(color.white, "Structure colour", group = gC)
+bullC   = input.color(color.new(#26a69a, 0), "Bullish zones colour", group = gC)
+bearC   = input.color(color.new(#ef5350, 0), "Bearish zones colour", group = gC)
+maxBrk  = input.int(3, "BOS / CHoCH shown per timeframe", minval = 1, maxval = 20, group = gC)
+showSwingLbl = input.bool(false, "Label swings (HH / HL / LH / LL)", group = gC)
+showBreaks   = input.bool(true, "Mark BOS / CHoCH", group = gC)
+showTable    = input.bool(true, "Show trend table", group = gC)
+
+gH = "4H structure"
+showH = input.bool(true, "Show", group = gH)
+tfH   = input.timeframe("240", "Timeframe", group = gH)
+lenH  = input.int(5, "Swing strength (candles each side)", minval = 1, group = gH)
+
+gM = "15m structure"
+showM = input.bool(true, "Show", group = gM)
+tfM   = input.timeframe("15", "Timeframe", group = gM)
+lenM  = input.int(5, "Swing strength (candles each side)", minval = 1, group = gM)
+
+gL = "Chart timeframe structure (put chart on 1–5m)"
+showL = input.bool(true, "Show", group = gL)
+lenL  = input.int(5, "Swing strength (candles each side)", minval = 1, group = gL)
+
+gO = "Order blocks (chart TF) — solid fill"
+showOB = input.bool(true, "Show", group = gO)
+obMax  = input.int(3, "Max active per side", minval = 1, maxval = 20, group = gO)
+
+gP = "★ High-probability order blocks"
+hpOn    = input.bool(true, "Mark high-probability OBs", group = gP)
+onlyHP  = input.bool(false, "Hide order blocks that are NOT high-probability", group = gP)
+hpMin   = input.int(1, "Confluences needed (1–3)", minval = 1, maxval = 3, group = gP, tooltip = "1 = any one of the ticked confluences below. 2 or 3 = stricter (fewer, cleaner OBs).")
+useSR   = input.bool(true, "Confluence: 4H / 15m swing high or low (HTF support / resistance) at the OB", group = gP)
+useFVG  = input.bool(true, "Confluence: same-direction FVG overlapping or touching the OB", group = gP)
+useRB   = input.bool(true, "Confluence: same-direction rejection block overlapping or touching the OB", group = gP)
+hpTol   = input.float(0.25, "Counts as 'at the OB' if within (× ATR 14)", minval = 0, step = 0.05, group = gP)
+hpKeep  = input.int(5, "HTF swing levels remembered per side and timeframe", minval = 1, maxval = 20, group = gP)
+hpCol   = input.color(color.new(color.yellow, 0), "High-probability border colour", group = gP)
+
+gR = "Rejection blocks (chart TF) — dotted border"
+showRB = input.bool(true, "Show", group = gR)
+rbPct  = input.float(60, "Min wick size (% of candle range)", minval = 10, maxval = 95, group = gR)
+rbMax  = input.int(3, "Max active per side", minval = 1, maxval = 20, group = gR)
+
+gF = "Fair value gaps (chart TF) — dashed border"
+showFVG = input.bool(true, "Show", group = gF)
+fvgAtr  = input.float(0.5, "Min gap size (× ATR 14)", minval = 0, step = 0.05, group = gF)
+fvgMax  = input.int(3, "Max active per side", minval = 1, maxval = 30, group = gF)
+
+keepBroken = input.bool(false, "Keep broken / filled zones on chart (faded)", group = "Zones")
+
+// one colour, different strength per timeframe
+colH = color.new(baseC, 0)
+colM = color.new(baseC, 30)
+colL = color.new(baseC, 60)
+
+// ── Helpers ──────────────────────────────────────────────────────────────────
+tfName(string tf) =>
+    s = timeframe.in_seconds(tf)
+    s >= 86400 ? str.tostring(math.round(s / 86400)) + "D" : s >= 3600 ? str.tostring(math.round(s / 3600)) + "H" : str.tostring(math.round(s / 60)) + "m"
+
+// Market structure engine.
+// Swing high/low = pivot with `len` lower highs / higher lows on each side.
+// BOS   = candle CLOSES beyond the last swing in the direction of the trend.
+// CHoCH = first close beyond the last swing AGAINST the current trend (trend flips).
+// `off` = 1 when called through request.security (non-repainting), 0 on the chart TF.
+structure(int len, int off) =>
+    var float sh       = na
+    var float sl       = na
+    var int   shT      = na
+    var int   slT      = na
+    var int   shI      = na
+    var int   slI      = na
+    var int   shTy     = 0
+    var int   slTy     = 0
+    var bool  shBroken = false
+    var bool  slBroken = false
+    var int   trend    = 0
+    var int   bc       = 0
+    var int   bk       = 0
+    var float bl       = na
+    var int   bf       = na
+    var int   bt       = na
+    var int   bfi      = na
+    ph = ta.pivothigh(high, len, len)
+    pl = ta.pivotlow(low, len, len)
+    if not na(ph)
+        shTy     := na(sh) ? 0 : ph > sh ? 1 : -1
+        sh       := ph
+        shT      := time[len]
+        shI      := bar_index - len
+        shBroken := false
+    if not na(pl)
+        slTy     := na(sl) ? 0 : pl > sl ? 1 : -1
+        sl       := pl
+        slT      := time[len]
+        slI      := bar_index - len
+        slBroken := false
+    if not na(sh) and not shBroken and close > sh
+        shBroken := true
+        bk       := trend == -1 ? 2 : 1
+        trend    := 1
+        bc       += 1
+        bl       := sh
+        bf       := shT
+        bt       := time
+        bfi      := shI
+    if not na(sl) and not slBroken and close < sl
+        slBroken := true
+        bk       := trend == 1 ? -2 : -1
+        trend    := -1
+        bc       += 1
+        bl       := sl
+        bf       := slT
+        bt       := time
+        bfi      := slI
+    [sh[off], sl[off], shT[off], slT[off], shTy[off], slTy[off], trend[off], bc[off], bk[off], bl[off], bf[off], bt[off], bfi[off]]
+
+// Draws the live swing high / low, optional swing labels and the last few BOS / CHoCH.
+drawStruct(string nm, bool show, float sh, float sl, int shT, int slT, int shTy, int slTy, int bc, int bk, float bl, int bf, int bt, color c, int w, string st, color tagBg, color tagTx) =>
+    var line  hiLn = na
+    var line  loLn = na
+    var label hiLb = na
+    var label loLb = na
+    var array<line>  brkLn = array.new<line>()
+    var array<label> brkLb = array.new<label>()
+    var array<label> swLb  = array.new<label>()
+    pre    = nm == "" ? "" : nm + " "
+    newHi  = not na(shT) and shT != shT[1]
+    newLo  = not na(slT) and slT != slT[1]
+    newBrk = bc != bc[1] and bc > 0
+    if show
+        hiTxt = shTy == 1 ? "HH" : shTy == -1 ? "LH" : "H"
+        loTxt = slTy == 1 ? "HL" : slTy == -1 ? "LL" : "L"
+        if newHi
+            line.delete(hiLn)
+            if showSwingLbl and not na(hiLb)
+                swLb.push(hiLb)
+            else
+                label.delete(hiLb)
+            hiLn := line.new(shT, sh, time, sh, xloc.bar_time, color = c, width = w, style = st)
+            hiLb := label.new(shT, sh, pre + hiTxt, xloc.bar_time, style = label.style_label_down, color = tagBg, textcolor = tagTx, size = size.tiny)
+        if newLo
+            line.delete(loLn)
+            if showSwingLbl and not na(loLb)
+                swLb.push(loLb)
+            else
+                label.delete(loLb)
+            loLn := line.new(slT, sl, time, sl, xloc.bar_time, color = c, width = w, style = st)
+            loLb := label.new(slT, sl, pre + loTxt, xloc.bar_time, style = label.style_label_up, color = tagBg, textcolor = tagTx, size = size.tiny)
+        if swLb.size() > 6
+            label.delete(swLb.shift())
+        if newBrk
+            isBull = bk > 0
+            line.delete(isBull ? hiLn : loLn)
+            if showSwingLbl
+                swLb.push(isBull ? hiLb : loLb)
+            else
+                label.delete(isBull ? hiLb : loLb)
+            if isBull
+                hiLn := na
+                hiLb := na
+            else
+                loLn := na
+                loLb := na
+            if showBreaks
+                isCh = math.abs(bk) == 2
+                brkLn.push(line.new(bf, bl, bt, bl, xloc.bar_time, color = c, width = isCh ? w : 1, style = isCh ? line.style_solid : line.style_dashed))
+                brkLb.push(label.new(bt, bl, pre + (isCh ? "CHoCH" : "BOS"), xloc.bar_time, style = isBull ? label.style_label_down : label.style_label_up, color = tagBg, textcolor = tagTx, size = size.tiny))
+                if brkLn.size() > maxBrk
+                    line.delete(brkLn.shift())
+                    label.delete(brkLb.shift())
+        if not na(hiLn)
+            hiLn.set_x2(time)
+        if not na(loLn)
+            loLn.set_x2(time)
+    newBrk
+
+// Zone bookkeeping: extend active zones, retire broken / filled ones.
+manageZones(array<box> arr, bool isBull, bool shrink, bool closeBreak) =>
+    if arr.size() > 0
+        for i = arr.size() - 1 to 0
+            b   = arr.get(i)
+            top = b.get_top()
+            bot = b.get_bottom()
+            done = isBull ? (closeBreak ? close < bot : low <= bot) : (closeBreak ? close > top : high >= top)
+            b.set_right(bar_index)
+            if done
+                arr.remove(i)
+                if keepBroken
+                    b.set_bgcolor(color.new(color.gray, 95))
+                    b.set_border_color(color.new(color.gray, 85))
+                    b.set_text_color(color.new(color.gray, 70))
+                else
+                    b.delete()
+            if not done and shrink
+                if isBull and low < top
+                    b.set_top(low)
+                if not isBull and high > bot
+                    b.set_bottom(high)
+
+pushCap(array<box> arr, box b, int cap) =>
+    arr.push(b)
+    if arr.size() > cap
+        old = arr.shift()
+        old.delete()
+    true
+
+// OB  = solid fill (green bull / red bear), no outline  →  ★ HP OB = brighter fill + thick yellow border
+// RB  = light fill + dotted outline in the zone's colour
+// FVG = hollow, dashed outline in the zone's colour
+// Text at the left, on the candle that created the zone: "▲ Bull OB", "▼ Bear FVG", …
+newZone(int left, float top, float bot, string kind, bool isBull) =>
+    zc  = isBull ? bullC : bearC
+    hid = kind == "OB" and hpOn and onlyHP
+    bg  = hid ? color.new(zc, 100) : kind == "OB" ? color.new(zc, 82) : kind == "RB" ? color.new(zc, 92) : color.new(zc, 100)
+    bcl = hid ? color.new(zc, 100) : kind == "OB" ? color.new(zc, 100) : kind == "RB" ? color.new(zc, 45) : color.new(zc, 35)
+    bs  = kind == "RB" ? line.style_dotted : line.style_dashed
+    txt = hid ? "" : (isBull ? "▲ Bull " : "▼ Bear ") + kind
+    box.new(left, top, bar_index, bot, border_color = bcl, border_style = bs, border_width = 1, bgcolor = bg, text = txt, text_size = size.tiny, text_color = color.new(zc, 10), text_halign = text.align_left, text_valign = text.align_center)
+
+// ── Market structure: 4H / 15m (non-repainting) / chart TF ──────────────────
+[hSH, hSL, hSHT, hSLT, hSHTy, hSLTy, hTrend, hBC, hBK, hBL, hBF, hBT, hBFI] = request.security(syminfo.tickerid, tfH, structure(lenH, 1), lookahead = barmerge.lookahead_on)
+[mSH, mSL, mSHT, mSLT, mSHTy, mSLTy, mTrend, mBC, mBK, mBL, mBF, mBT, mBFI] = request.security(syminfo.tickerid, tfM, structure(lenM, 1), lookahead = barmerge.lookahead_on)
+[lSH, lSL, lSHT, lSLT, lSHTy, lSLTy, lTrend, lBC, lBK, lBL, lBF, lBT, lBFI] = structure(lenL, 0)
+
+nmH = tfName(tfH)
+nmM = tfName(tfM)
+nmL = tfName(timeframe.period)
+
+hBrk = drawStruct(nmH, showH, hSH, hSL, hSHT, hSLT, hSHTy, hSLTy, hBC, hBK, hBL, hBF, hBT, colH, 2, line.style_solid, color.new(baseC, 0), color.black)
+mBrk = drawStruct(nmM, showM, mSH, mSL, mSHT, mSLT, mSHTy, mSLTy, mBC, mBK, mBL, mBF, mBT, colM, 1, line.style_solid, color.new(baseC, 65), color.white)
+lBrk = drawStruct("", showL, lSH, lSL, lSHT, lSLT, lSHTy, lSLTy, lBC, lBK, lBL, lBF, lBT, colL, 1, line.style_dotted, #00000000, colL)
+
+// ── HTF support / resistance memory (4H + 15m swing highs and lows) ─────────
+var array<float>  htfLv = array.new<float>()
+var array<string> htfNm = array.new<string>()
+addLv(float p, string nm) =>
+    if not na(p)
+        htfLv.push(p)
+        htfNm.push(nm)
+        if htfLv.size() > hpKeep * 4
+            htfLv.shift()
+            htfNm.shift()
+    true
+if not na(hSHT) and hSHT != hSHT[1]
+    addLv(hSH, nmH)
+if not na(hSLT) and hSLT != hSLT[1]
+    addLv(hSL, nmH)
+if not na(mSHT) and mSHT != mSHT[1]
+    addLv(mSH, nmM)
+if not na(mSLT) and mSLT != mSLT[1]
+    addLv(mSL, nmM)
+
+// ── Zones ───────────────────────────────────────────────────────────────────
+var array<box> bullOB  = array.new<box>()
+var array<box> bearOB  = array.new<box>()
+var array<box> bullRB  = array.new<box>()
+var array<box> bearRB  = array.new<box>()
+var array<box> bullFVG = array.new<box>()
+var array<box> bearFVG = array.new<box>()
+
+manageZones(bullOB,  true,  false, true)
+manageZones(bearOB,  false, false, true)
+manageZones(bullRB,  true,  false, true)
+manageZones(bearRB,  false, false, true)
+manageZones(bullFVG, true,  true,  false)
+manageZones(bearFVG, false, true,  false)
+
+atr = ta.atr(14)
+
+// REJECTION BLOCKS (made before order blocks so they can count as OB confluence)
+// At a confirmed chart-TF swing whose wick is at least `rbPct`% of the candle range.
+// Bearish: swing-high candle, zone = top of body → high. Bullish: swing-low candle, zone = low → bottom of body.
+// Invalidated when a candle CLOSES beyond the wick.
+phL = ta.pivothigh(high, lenL, lenL)
+plL = ta.pivotlow(low, lenL, lenL)
+if showRB
+    k = lenL
+    rng = high[k] - low[k]
+    if not na(phL) and rng > 0
+        bodyTop = math.max(open[k], close[k])
+        if (high[k] - bodyTop) / rng * 100 >= rbPct
+            pushCap(bearRB, newZone(bar_index - k, high[k], bodyTop, "RB", false), rbMax)
+    if not na(plL) and rng > 0
+        bodyBot = math.min(open[k], close[k])
+        if (bodyBot - low[k]) / rng * 100 >= rbPct
+            pushCap(bullRB, newZone(bar_index - k, bodyBot, low[k], "RB", true), rbMax)
+
+// FAIR VALUE GAPS
+// 3-candle imbalance: bullish when candle 3's low is above candle 1's high (bearish mirror),
+// gap at least `fvgAtr` × ATR(14). Box shrinks as price fills it and is removed once fully filled.
+if showFVG
+    if low > high[2] and close[1] > high[2] and (low - high[2]) >= atr * fvgAtr
+        pushCap(bullFVG, newZone(bar_index - 1, low, high[2], "FVG", true), fvgMax)
+    if high < low[2] and close[1] < low[2] and (low[2] - high) >= atr * fvgAtr
+        pushCap(bearFVG, newZone(bar_index - 1, low[2], high, "FVG", false), fvgMax)
+
+// ORDER BLOCKS
+// Created when chart-TF structure breaks (BOS or CHoCH).
+// Bullish: the candle that made the lowest low of the leg between the broken swing high and the break;
+// if that candle closed up, use the last down-close candle just before it. Zone = that candle's high → the leg's low.
+// Bearish is the mirror image. Invalidated when a candle CLOSES through the far side.
+if showOB and lBrk
+    n = math.min(bar_index - lBFI, 300)
+    if n >= 1
+        if lBK > 0
+            idx = 1
+            lo  = low[1]
+            for i = 1 to n
+                if low[i] < lo
+                    lo  := low[i]
+                    idx := i
+            ob = idx
+            if close[idx] >= open[idx]
+                for j = idx + 1 to idx + 3
+                    if close[j] < open[j]
+                        ob := j
+                        break
+            pushCap(bullOB, newZone(bar_index - ob, high[ob], math.min(low[ob], lo), "OB", true), obMax)
+        else
+            idx = 1
+            hi  = high[1]
+            for i = 1 to n
+                if high[i] > hi
+                    hi  := high[i]
+                    idx := i
+            ob = idx
+            if close[idx] <= open[idx]
+                for j = idx + 1 to idx + 3
+                    if close[j] > open[j]
+                        ob := j
+                        break
+            pushCap(bearOB, newZone(bar_index - ob, math.max(high[ob], hi), low[ob], "OB", false), obMax)
+
+// ── ★ HIGH-PROBABILITY ORDER BLOCKS ──────────────────────────────────────────
+// Checked every candle while the OB is active (an FVG or HTF swing can appear after the OB forms).
+// Once an OB qualifies it stays ★ HP until it is broken.
+var map<int, string> hpWhy   = map.new<int, string>()
+var map<int, bool>   touched = map.new<int, bool>()
+srWhy(float top, float bot) =>
+    string w = ""
+    float tol = atr * hpTol
+    if htfLv.size() > 0
+        for i = 0 to htfLv.size() - 1
+            float v = htfLv.get(i)
+            string nm = htfNm.get(i)
+            if v >= bot - tol and v <= top + tol and not str.contains(w, nm)
+                w := w + (w == "" ? "" : "+") + nm
+    w
+nearAny(array<box> arr, float top, float bot) =>
+    bool f = false
+    float tol = atr * hpTol
+    for b in arr
+        if math.min(b.get_top(), top + tol) >= math.max(b.get_bottom(), bot - tol)
+            f := true
+    f
+markHP(array<box> obs, bool isBull, array<box> fvgs, array<box> rbs) =>
+    int hit = 0
+    if hpOn and obs.size() > 0
+        for b in obs
+            int key = b.get_left() * 2 + (isBull ? 1 : 0)
+            float top = b.get_top()
+            float bot = b.get_bottom()
+            string why = hpWhy.contains(key) ? hpWhy.get(key) : ""
+            if why == ""
+                int cnt = 0
+                string w = ""
+                if useSR
+                    string s = srWhy(top, bot)
+                    if s != ""
+                        cnt += 1
+                        w := s + " S/R"
+                if useFVG and nearAny(fvgs, top, bot)
+                    cnt += 1
+                    w := w + (w == "" ? "" : " + ") + "FVG"
+                if useRB and nearAny(rbs, top, bot)
+                    cnt += 1
+                    w := w + (w == "" ? "" : " + ") + "RB"
+                if cnt >= hpMin and w != ""
+                    why := w
+                    hpWhy.put(key, w)
+                    color zc = isBull ? bullC : bearC
+                    b.set_bgcolor(color.new(zc, 68))
+                    b.set_border_color(hpCol)
+                    b.set_border_width(2)
+                    b.set_border_style(line.style_solid)
+                    b.set_text("★ HP " + (isBull ? "▲ Bull" : "▼ Bear") + " OB · " + w)
+                    b.set_text_color(hpCol)
+                    alert("★ High-probability " + (isBull ? "BULLISH" : "BEARISH") + " order block " + str.tostring(bot, format.mintick) + "–" + str.tostring(top, format.mintick) + " (" + w + ") · " + syminfo.ticker, alert.freq_once_per_bar_close)
+            if why != "" and not touched.contains(key) and low <= top and high >= bot
+                touched.put(key, true)
+                hit := isBull ? 1 : -1
+                alert("Price is back at a ★ high-probability " + (isBull ? "BULLISH" : "BEARISH") + " order block " + str.tostring(bot, format.mintick) + "–" + str.tostring(top, format.mintick) + " (" + why + ") · " + syminfo.ticker, alert.freq_once_per_bar_close)
+    hit
+hpBullHit = markHP(bullOB, true, bullFVG, bullRB)
+hpBearHit = markHP(bearOB, false, bearFVG, bearRB)
+
+// ── Trend table (compact) ───────────────────────────────────────────────────
+trendTxt(int t) => t == 1 ? "▲" : t == -1 ? "▼" : "–"
+swTxt(float p) => na(p) ? "–" : str.tostring(p, format.mintick)
+countHP(array<box> arr, bool isBull) =>
+    int c = 0
+    for b in arr
+        if hpWhy.contains(b.get_left() * 2 + (isBull ? 1 : 0))
+            c += 1
+    c
+
+var table tb = table.new(position.bottom_right, 4, 5, bgcolor = color.new(#000000, 40), border_width = 0)
+if showTable and barstate.islast
+    w  = color.new(baseC, 0)
+    g  = color.new(baseC, 50)
+    sz = size.tiny
+    table.cell(tb, 0, 0, "", text_size = sz)
+    table.cell(tb, 1, 0, "", text_size = sz)
+    table.cell(tb, 2, 0, "High", text_color = g, text_size = sz)
+    table.cell(tb, 3, 0, "Low", text_color = g, text_size = sz)
+    table.cell(tb, 0, 1, nmH, text_color = w, text_size = sz)
+    table.cell(tb, 1, 1, trendTxt(hTrend), text_color = hTrend == 1 ? bullC : hTrend == -1 ? bearC : w, text_size = sz)
+    table.cell(tb, 2, 1, swTxt(hSH), text_color = w, text_size = sz)
+    table.cell(tb, 3, 1, swTxt(hSL), text_color = w, text_size = sz)
+    table.cell(tb, 0, 2, nmM, text_color = w, text_size = sz)
+    table.cell(tb, 1, 2, trendTxt(mTrend), text_color = mTrend == 1 ? bullC : mTrend == -1 ? bearC : w, text_size = sz)
+    table.cell(tb, 2, 2, swTxt(mSH), text_color = w, text_size = sz)
+    table.cell(tb, 3, 2, swTxt(mSL), text_color = w, text_size = sz)
+    table.cell(tb, 0, 3, nmL, text_color = w, text_size = sz)
+    table.cell(tb, 1, 3, trendTxt(lTrend), text_color = lTrend == 1 ? bullC : lTrend == -1 ? bearC : w, text_size = sz)
+    table.cell(tb, 2, 3, swTxt(lSH), text_color = w, text_size = sz)
+    table.cell(tb, 3, 3, swTxt(lSL), text_color = w, text_size = sz)
+    table.cell(tb, 0, 4, "★ HP OB", text_color = hpCol, text_size = sz)
+    table.cell(tb, 1, 4, "", text_size = sz)
+    table.cell(tb, 2, 4, "▲ " + str.tostring(countHP(bullOB, true)), text_color = bullC, text_size = sz)
+    table.cell(tb, 3, 4, "▼ " + str.tostring(countHP(bearOB, false)), text_color = bearC, text_size = sz)
+
+// ── Alerts ──────────────────────────────────────────────────────────────────
+alertcondition(hBrk and hBK > 0, "4H bullish BOS/CHoCH", "4H structure broke bullish")
+alertcondition(hBrk and hBK < 0, "4H bearish BOS/CHoCH", "4H structure broke bearish")
+alertcondition(mBrk and mBK > 0, "15m bullish BOS/CHoCH", "15m structure broke bullish")
+alertcondition(mBrk and mBK < 0, "15m bearish BOS/CHoCH", "15m structure broke bearish")
+alertcondition(lBrk and lBK > 0, "Chart TF bullish BOS/CHoCH", "Chart TF structure broke bullish")
+alertcondition(lBrk and lBK < 0, "Chart TF bearish BOS/CHoCH", "Chart TF structure broke bearish")
+alertcondition(hBrk and hBK == 2 or mBrk and mBK == 2, "HTF bullish CHoCH (4H or 15m)", "Bullish change of character on 4H/15m")
+alertcondition(hBrk and hBK == -2 or mBrk and mBK == -2, "HTF bearish CHoCH (4H or 15m)", "Bearish change of character on 4H/15m")
+alertcondition(hpBullHit == 1, "Price back at ★ HP BULLISH order block", "Price is back at a high-probability bullish order block")
+alertcondition(hpBearHit == -1, "Price back at ★ HP BEARISH order block", "Price is back at a high-probability bearish order block")
