@@ -231,14 +231,6 @@ pushCap(array<box> arr, box b, int cap) =>
         old.delete()
     true
 
-// FVG with its middle line (50% level); the line is kept in a list parallel to the boxes
-pushFVG(array<box> arr, array<line> mids, int left, float top, float bot, bool isBull, int cap) =>
-    arr.push(newZone(left, top, bot, "FVG", isBull))
-    mids.push(line.new(left, (top + bot) / 2, bar_index, (top + bot) / 2, color = color.new(isBull ? bullC : bearC, fvgMidT), style = line.style_dotted, width = 1))
-    if arr.size() > cap
-        arr.shift().delete()
-        mids.shift().delete()
-    true
 
 // OB  = solid fill (green bull / red bear), no outline  →  ★ HP OB = brighter fill + thick yellow border
 // RB  = light fill + dotted outline in the zone's colour
@@ -252,6 +244,15 @@ newZone(int left, float top, float bot, string kind, bool isBull) =>
     bs  = kind == "RB" ? line.style_dotted : line.style_dashed
     txt = hid ? "" : (isBull ? "▲ Bull " : "▼ Bear ") + kind
     box.new(left, top, bar_index, bot, border_color = bcl, border_style = bs, border_width = 1, bgcolor = bg, text = txt, text_size = size.tiny, text_color = color.new(zc, 10), text_halign = text.align_left, text_valign = text.align_center)
+
+// FVG with its middle line (50% level); the line is kept in a list parallel to the boxes
+pushFVG(array<box> arr, array<line> mids, int left, float top, float bot, bool isBull, int cap) =>
+    arr.push(newZone(left, top, bot, "FVG", isBull))
+    mids.push(line.new(left, (top + bot) / 2, bar_index, (top + bot) / 2, color = color.new(isBull ? bullC : bearC, fvgMidT), style = line.style_dotted, width = 1))
+    if arr.size() > cap
+        arr.shift().delete()
+        mids.shift().delete()
+    true
 
 // ── Market structure: 4H / 15m (non-repainting) / chart TF ──────────────────
 [hSH, hSL, hSHT, hSLT, hSHTy, hSLTy, hTrend, hBC, hBK, hBL, hBF, hBT, hBFI] = request.security(syminfo.tickerid, tfH, structure(lenH, 1), lookahead = barmerge.lookahead_on)
