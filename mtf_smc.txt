@@ -61,6 +61,7 @@ gF = "Fair value gaps (chart TF) — dashed border"
 showFVG = input.bool(true, "Show", group = gF)
 fvgAtr  = input.float(0.5, "Min gap size (× ATR 14)", minval = 0, step = 0.05, group = gF)
 fvgMax  = input.int(3, "Max active per side", minval = 1, maxval = 30, group = gF)
+fvgEnd  = input.string("A candle CLOSES through the far side", "FVG is removed when", options = ["A candle CLOSES through the far side", "A wick goes all the way through it"], group = gF, tooltip = "The FVG box never moves or shrinks: wicks into it leave it exactly where it formed.")
 
 keepBroken = input.bool(false, "Keep broken / filled zones on chart (faded)", group = "Zones")
 
@@ -279,8 +280,8 @@ manageZones(bullOB,  true,  false, true)
 manageZones(bearOB,  false, false, true)
 manageZones(bullRB,  true,  false, true)
 manageZones(bearRB,  false, false, true)
-manageZones(bullFVG, true,  true,  false)
-manageZones(bearFVG, false, true,  false)
+manageZones(bullFVG, true,  false, fvgEnd == "A candle CLOSES through the far side")
+manageZones(bearFVG, false, false, fvgEnd == "A candle CLOSES through the far side")
 
 atr = ta.atr(14)
 
@@ -304,7 +305,7 @@ if showRB
 
 // FAIR VALUE GAPS
 // 3-candle imbalance: bullish when candle 3's low is above candle 1's high (bearish mirror),
-// gap at least `fvgAtr` × ATR(14). Box shrinks as price fills it and is removed once fully filled.
+// gap at least `fvgAtr` × ATR(14). The box stays fixed where it formed (wicks into it don't move or shrink it).
 if showFVG
     if low > high[2] and close[1] > high[2] and (low - high[2]) >= atr * fvgAtr
         pushCap(bullFVG, newZone(bar_index - 1, low, high[2], "FVG", true), fvgMax)
