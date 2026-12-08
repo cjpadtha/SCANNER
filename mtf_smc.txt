@@ -8,6 +8,9 @@
 //       inside or next to it, and/or a same-direction FVG, and/or a same-direction rejection block overlapping it.
 //       Yellow thick border + "★ HP" tag listing the reasons, an alert when it forms and when price first comes back to it.
 //  NEW: key levels: last 4H and 15m candle high / low (or rolling), today's high / low, yesterday's (optional), opening 15-minute range.
+//  CLEANER: shorter tags, FVGs as light fills, FVGs / RBs inside a ★ OB hidden, key levels at the same price merged into one label.
+//  NEW: inverse FVGs (IFVG): the first candle to get past an FVG closes through it -> box flips colour (▼/▲ IFVG). Already passed before -> removed + alert.
+//  FVGs are drawn the moment candle 3 closes; min gap lowered to 0.1 × ATR so clear gaps after big candles are not skipped.
 //  Every statement is on ONE line (pastes without the CE10156 line-continuation error).
 //  Non-repainting: HTF values only update after the HTF candle closes.
 //  Vault note: FVGs tested ≈ coin flip on NQ; this is a context / marking tool, not a proven edge.
@@ -40,7 +43,7 @@ lenL  = input.int(5, "Swing strength (candles each side)", minval = 1, group = g
 
 gO = "Order blocks (chart TF) — solid fill"
 showOB = input.bool(true, "Show", group = gO)
-obMax  = input.int(3, "Max active per side", minval = 1, maxval = 20, group = gO)
+obMax  = input.int(2, "Max active per side", minval = 1, maxval = 20, group = gO)
 
 gP = "★ High-probability order blocks"
 hpOn    = input.bool(true, "Mark high-probability OBs", group = gP)
@@ -56,12 +59,13 @@ hpCol   = input.color(color.new(color.yellow, 0), "High-probability border colou
 gR = "Rejection blocks (chart TF) — dotted border"
 showRB = input.bool(true, "Show", group = gR)
 rbPct  = input.float(60, "Min wick size (% of candle range)", minval = 10, maxval = 95, group = gR)
-rbMax  = input.int(3, "Max active per side", minval = 1, maxval = 20, group = gR)
+rbMax  = input.int(2, "Max active per side", minval = 1, maxval = 20, group = gR)
 
 gF = "Fair value gaps (chart TF) — dashed border"
 showFVG = input.bool(true, "Show", group = gF)
-fvgAtr  = input.float(0.5, "Min gap size (× ATR 14)", minval = 0, step = 0.05, group = gF)
-fvgMax  = input.int(3, "Max active per side", minval = 1, maxval = 30, group = gF)
+fvgAtr  = input.float(0.1, "Min gap size (× ATR 14)", minval = 0, step = 0.05, group = gF, tooltip = "0 = every gap. Was 0.5, which skipped clear gaps after big candles (big candles push ATR up).")
+ifvgOn  = input.bool(true, "Turn an FVG into an inverse FVG (IFVG) when the FIRST candle to get past it closes through it", group = gF, tooltip = "If an earlier candle already wicked or closed past the far side, it does NOT become an IFVG: it is removed and an alert fires. An IFVG is removed when a candle closes back through it.")
+fvgMax  = input.int(2, "Max active per side", minval = 1, maxval = 30, group = gF)
 fvgMidT = input.int(30, "FVG middle line transparency (100 = hidden)", minval = 0, maxval = 100, group = gF)
 fvgEnd  = input.string("A candle CLOSES through the far side", "FVG is removed when", options = ["A candle CLOSES through the far side", "A wick goes all the way through it"], group = gF, tooltip = "The FVG box never moves or shrinks: wicks into it leave it exactly where it formed.")
 
@@ -76,6 +80,7 @@ orFill  = input.bool(true, "…shade the opening range", group = gK)
 keyC    = input.color(color.new(color.white, 0), "Day / 4H / 15m level colour", group = gK)
 orC     = input.color(color.new(color.orange, 0), "Opening range colour", group = gK)
 
+mergeHP = input.bool(true, "Hide FVGs / RBs sitting fully inside a ★ OB (already named in its tag)", group = "Zones")
 keepBroken = input.bool(false, "Keep broken / filled zones on chart (faded)", group = "Zones")
 
 // one colour, different strength per timeframe
@@ -251,20 +256,70 @@ pushCap(array<box> arr, box b, int cap) =>
 newZone(int left, float top, float bot, string kind, bool isBull) =>
     zc  = isBull ? bullC : bearC
     hid = kind == "OB" and hpOn and onlyHP
-    bg  = hid ? color.new(zc, 100) : kind == "OB" ? color.new(zc, 82) : kind == "RB" ? color.new(zc, 92) : color.new(zc, 100)
-    bcl = hid ? color.new(zc, 100) : kind == "OB" ? color.new(zc, 100) : kind == "RB" ? color.new(zc, 45) : color.new(zc, 35)
+    bg  = hid ? color.new(zc, 100) : kind == "OB" ? color.new(zc, 82) : kind == "RB" ? color.new(zc, 92) : color.new(zc, 90)
+    bcl = hid ? color.new(zc, 100) : kind == "RB" ? color.new(zc, 45) : color.new(zc, 100)
     bs  = kind == "RB" ? line.style_dotted : line.style_dashed
-    txt = hid ? "" : (isBull ? "▲ Bull " : "▼ Bear ") + kind
+    txt = hid ? "" : (isBull ? "▲ " : "▼ ") + kind
     box.new(left, top, bar_index, bot, border_color = bcl, border_style = bs, border_width = 1, bgcolor = bg, text = txt, text_size = size.tiny, text_color = color.new(zc, 10), text_halign = text.align_left, text_valign = text.align_center)
 
 // FVG with its middle line (50% level); the line is kept in a list parallel to the boxes
-pushFVG(array<box> arr, array<line> mids, int left, float top, float bot, bool isBull, int cap) =>
+pushFVG(array<box> arr, array<line> mids, array<bool> pier, int left, float top, float bot, bool isBull, int cap) =>
     arr.push(newZone(left, top, bot, "FVG", isBull))
+    pier.push(false)
     mids.push(line.new(left, (top + bot) / 2, bar_index, (top + bot) / 2, color = color.new(isBull ? bullC : bearC, fvgMidT), style = line.style_dotted, width = 1))
     if arr.size() > cap
         arr.shift().delete()
         mids.shift().delete()
+        pier.shift()
     true
+// FVG bookkeeping (closed candles only). Far side = bottom of a bullish FVG / top of a bearish one.
+// First candle to get past the far side CLOSES through it -> the box flips into an inverse FVG (IFVG, opposite colour, kept as support / resistance).
+// If an earlier candle already wicked past the far side -> no IFVG: the FVG is removed and an alert fires.
+manageFVG(array<box> arr, array<line> mids, array<bool> pier, bool isBull, array<box> ifArr, array<line> ifMids, bool closeMode) =>
+    int conv = 0
+    int brk = 0
+    if arr.size() > 0
+        for i = arr.size() - 1 to 0
+            b = arr.get(i)
+            top = b.get_top()
+            bot = b.get_bottom()
+            b.set_right(bar_index)
+            mids.get(i).set_x2(bar_index)
+            if barstate.isconfirmed
+                bool wickThru = isBull ? low < bot : high > top
+                bool closeThru = isBull ? close < bot : close > top
+                if closeMode ? closeThru : wickThru
+                    bool first = not pier.get(i)
+                    arr.remove(i)
+                    ml = mids.remove(i)
+                    pier.remove(i)
+                    if closeMode and first and ifvgOn
+                        color nc = isBull ? bearC : bullC
+                        b.set_bgcolor(color.new(nc, 86))
+                        b.set_border_color(color.new(nc, 40))
+                        b.set_border_style(line.style_solid)
+                        b.set_text((isBull ? "▼ " : "▲ ") + "IFVG")
+                        b.set_text_color(color.new(nc, 10))
+                        ml.set_color(color.new(nc, fvgMidT))
+                        ifArr.push(b)
+                        ifMids.push(ml)
+                        if ifArr.size() > fvgMax
+                            ifArr.shift().delete()
+                            ifMids.shift().delete()
+                        conv += 1
+                    else
+                        brk += 1
+                        if keepBroken
+                            b.set_bgcolor(color.new(color.gray, 95))
+                            b.set_border_color(color.new(color.gray, 85))
+                            b.set_text_color(color.new(color.gray, 70))
+                            ml.set_color(color.new(color.gray, 85))
+                        else
+                            b.delete()
+                            ml.delete()
+                else if wickThru
+                    pier.set(i, true)
+    [conv, brk]
 
 // ── Market structure: 4H / 15m (non-repainting) / chart TF ──────────────────
 [hSH, hSL, hSHT, hSLT, hSHTy, hSLTy, hTrend, hBC, hBK, hBL, hBF, hBT, hBFI] = request.security(syminfo.tickerid, tfH, structure(lenH, 1), lookahead = barmerge.lookahead_on)
@@ -309,13 +364,27 @@ var array<box> bearFVG = array.new<box>()
 var array<line> bullMid = array.new<line>()
 var array<line> bearMid = array.new<line>()
 var array<line> noMid   = array.new<line>()
+var array<bool> bullPier = array.new<bool>()
+var array<bool> bearPier = array.new<bool>()
+var array<box>  bullIF   = array.new<box>()
+var array<box>  bearIF   = array.new<box>()
+var array<line> bullIFm  = array.new<line>()
+var array<line> bearIFm  = array.new<line>()
 
 manageZones(bullOB,  true,  false, true, noMid)
 manageZones(bearOB,  false, false, true, noMid)
 manageZones(bullRB,  true,  false, true, noMid)
 manageZones(bearRB,  false, false, true, noMid)
-manageZones(bullFVG, true,  false, fvgEnd == "A candle CLOSES through the far side", bullMid)
-manageZones(bearFVG, false, false, fvgEnd == "A candle CLOSES through the far side", bearMid)
+manageZones(bullIF,  true,  false, true, bullIFm)
+manageZones(bearIF,  false, false, true, bearIFm)
+[bullConv, bullBrk] = manageFVG(bullFVG, bullMid, bullPier, true, bearIF, bearIFm, fvgEnd == "A candle CLOSES through the far side")
+[bearConv, bearBrk] = manageFVG(bearFVG, bearMid, bearPier, false, bullIF, bullIFm, fvgEnd == "A candle CLOSES through the far side")
+if bullConv > 0
+    alert("Bullish FVG closed through by the first candle to pass it: now a BEARISH inverse FVG (resistance) · " + syminfo.ticker, alert.freq_once_per_bar_close)
+if bearConv > 0
+    alert("Bearish FVG closed through by the first candle to pass it: now a BULLISH inverse FVG (support) · " + syminfo.ticker, alert.freq_once_per_bar_close)
+if bullBrk > 0 or bearBrk > 0
+    alert((bullBrk > 0 ? "Bullish" : "Bearish") + " FVG closed through, NOT an IFVG (price had already been past it) · " + syminfo.ticker, alert.freq_once_per_bar_close)
 
 atr = ta.atr(14)
 
@@ -343,9 +412,9 @@ if showRB
 // gap at least `fvgAtr` × ATR(14). Drawn when candle 3 CLOSES (no flicker on the live candle); zones are removed only on a closed candle. The box stays fixed where it formed (wicks into it don't move or shrink it).
 if showFVG and barstate.isconfirmed
     if low > high[2] and close[1] > high[2] and (low - high[2]) >= atr * fvgAtr
-        pushFVG(bullFVG, bullMid, bar_index - 2, low, high[2], true, fvgMax)
+        pushFVG(bullFVG, bullMid, bullPier, bar_index - 2, low, high[2], true, fvgMax)
     if high < low[2] and close[1] < low[2] and (low[2] - high) >= atr * fvgAtr
-        pushFVG(bearFVG, bearMid, bar_index - 2, low[2], high, false, fvgMax)
+        pushFVG(bearFVG, bearMid, bearPier, bar_index - 2, low[2], high, false, fvgMax)
 
 // ORDER BLOCKS
 // Created when chart-TF structure breaks (BOS or CHoCH).
@@ -421,13 +490,13 @@ markHP(array<box> obs, bool isBull, array<box> fvgs, array<box> rbs) =>
                     string s = srWhy(top, bot)
                     if s != ""
                         cnt += 1
-                        w := s + " S/R"
+                        w := s
                 if useFVG and nearAny(fvgs, top, bot)
                     cnt += 1
-                    w := w + (w == "" ? "" : " + ") + "FVG"
+                    w := w + (w == "" ? "" : "+") + "FVG"
                 if useRB and nearAny(rbs, top, bot)
                     cnt += 1
-                    w := w + (w == "" ? "" : " + ") + "RB"
+                    w := w + (w == "" ? "" : "+") + "RB"
                 if cnt >= hpMin and w != ""
                     why := w
                     hpWhy.put(key, w)
@@ -436,7 +505,7 @@ markHP(array<box> obs, bool isBull, array<box> fvgs, array<box> rbs) =>
                     b.set_border_color(hpCol)
                     b.set_border_width(2)
                     b.set_border_style(line.style_solid)
-                    b.set_text("★ HP " + (isBull ? "▲ Bull" : "▼ Bear") + " OB · " + w)
+                    b.set_text("★ " + (isBull ? "▲" : "▼") + " OB " + w)
                     b.set_text_color(hpCol)
                     alert("★ High-probability " + (isBull ? "BULLISH" : "BEARISH") + " order block " + str.tostring(bot, format.mintick) + "–" + str.tostring(top, format.mintick) + " (" + w + ") · " + syminfo.ticker, alert.freq_once_per_bar_close)
             if why != "" and not touched.contains(key) and low <= top and high >= bot
@@ -446,6 +515,25 @@ markHP(array<box> obs, bool isBull, array<box> fvgs, array<box> rbs) =>
     hit
 hpBullHit = markHP(bullOB, true, bullFVG, bullRB)
 hpBearHit = markHP(bearOB, false, bearFVG, bearRB)
+// Declutter: an FVG / RB overlapping a ★ OB of the same direction is already named in the OB's tag, so it is hidden (comes back if the OB goes).
+hideUnder(array<box> zs, array<line> mids, array<box> obs, bool isBull, string kind) =>
+    color zc = isBull ? bullC : bearC
+    for [i, z] in zs
+        bool hide = false
+        if mergeHP
+            for o in obs
+                if hpWhy.contains(o.get_left() * 2 + (isBull ? 1 : 0)) and z.get_top() <= o.get_top() and z.get_bottom() >= o.get_bottom()
+                    hide := true
+        z.set_bgcolor(hide ? color.new(zc, 100) : kind == "RB" ? color.new(zc, 92) : color.new(zc, 90))
+        z.set_border_color(hide or kind != "RB" ? color.new(zc, 100) : color.new(zc, 45))
+        z.set_text(hide ? "" : (isBull ? "▲ " : "▼ ") + kind)
+        if mids.size() > i
+            mids.get(i).set_color(color.new(zc, hide ? 100 : fvgMidT))
+    true
+hideUnder(bullFVG, bullMid, bullOB, true, "FVG")
+hideUnder(bearFVG, bearMid, bearOB, false, "FVG")
+hideUnder(bullRB, noMid, bullOB, true, "RB")
+hideUnder(bearRB, noMid, bearOB, false, "RB")
 
 // ── KEY LEVELS: last 4H / 15m candle, today's high / low, opening 15-minute range ──
 string NY = "America/New_York"
@@ -491,9 +579,15 @@ var array<line>  keyL = array.new<line>()
 var array<label> keyB = array.new<label>()
 var box orBox = na
 keyLine(int x1, float y, string txt, color c, int w, string st) =>
+    bool merged = false
     if not na(y) and not na(x1)
-        keyL.push(line.new(x1, y, time, y, xloc.bar_time, extend = extend.right, color = c, width = w, style = st))
-        keyB.push(label.new(time, y, txt + " " + str.tostring(y, format.mintick), xloc.bar_time, style = label.style_label_left, color = #00000000, textcolor = c, size = size.tiny))
+        for b in keyB
+            if not merged and math.abs(b.get_y() - y) <= atr * 0.1
+                b.set_text(txt + " · " + b.get_text())
+                merged := true
+        if not merged
+            keyL.push(line.new(x1, y, time, y, xloc.bar_time, extend = extend.right, color = c, width = w, style = st))
+            keyB.push(label.new(time + 4 * timeframe.in_seconds() * 1000, y, txt + " " + str.tostring(y, format.mintick), xloc.bar_time, style = label.style_label_left, color = #00000000, textcolor = c, size = size.tiny))
     true
 if barstate.islast
     for l in keyL
@@ -506,10 +600,10 @@ if barstate.islast
     orBox := na
     bool roll = recMode != "Last completed candle"
     if showRec
-        keyLine(roll ? time[nBH - 1] : k4T, roll ? r4H : k4H, nmH + (roll ? " rolling high" : " candle high"), keyC, 2, line.style_dashed)
-        keyLine(roll ? time[nBH - 1] : k4T, roll ? r4L : k4L, nmH + (roll ? " rolling low" : " candle low"), keyC, 2, line.style_dashed)
-        keyLine(roll ? time[nBM - 1] : k15T, roll ? r15H : k15H, nmM + (roll ? " rolling high" : " candle high"), color.new(keyC, 35), 1, line.style_dashed)
-        keyLine(roll ? time[nBM - 1] : k15T, roll ? r15L : k15L, nmM + (roll ? " rolling low" : " candle low"), color.new(keyC, 35), 1, line.style_dashed)
+        keyLine(roll ? time[nBH - 1] : k4T, roll ? r4H : k4H, nmH + (roll ? " high" : " candle high"), keyC, 2, line.style_dashed)
+        keyLine(roll ? time[nBH - 1] : k4T, roll ? r4L : k4L, nmH + (roll ? " low" : " candle low"), keyC, 2, line.style_dashed)
+        keyLine(roll ? time[nBM - 1] : k15T, roll ? r15H : k15H, nmM + (roll ? " high" : " candle high"), color.new(keyC, 35), 1, line.style_dashed)
+        keyLine(roll ? time[nBM - 1] : k15T, roll ? r15L : k15L, nmM + (roll ? " low" : " candle low"), color.new(keyC, 35), 1, line.style_dashed)
     if showDay
         keyLine(dT, dH, "Day high", keyC, 2, line.style_solid)
         keyLine(dT, dL, "Day low", keyC, 2, line.style_solid)
@@ -559,6 +653,8 @@ if showTable and barstate.islast
     table.cell(tb, 3, 4, "▼ " + str.tostring(countHP(bearOB, false)), text_color = bearC, text_size = sz)
 
 // ── Alerts ──────────────────────────────────────────────────────────────────
+alertcondition(bullConv > 0 or bearConv > 0, "New inverse FVG (IFVG)", "An FVG was closed through by the first candle to pass it: now an inverse FVG")
+alertcondition(bullBrk > 0 or bearBrk > 0, "FVG closed through (not an IFVG)", "An FVG was closed through after price had already been past it: removed, not an IFVG")
 alertcondition(hBrk and hBK > 0, "4H bullish BOS/CHoCH", "4H structure broke bullish")
 alertcondition(hBrk and hBK < 0, "4H bearish BOS/CHoCH", "4H structure broke bearish")
 alertcondition(mBrk and mBK > 0, "15m bullish BOS/CHoCH", "15m structure broke bullish")
