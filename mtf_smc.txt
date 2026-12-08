@@ -67,7 +67,7 @@ fvgEnd  = input.string("A candle CLOSES through the far side", "FVG is removed w
 
 gK = "Key levels (no confirmation needed)"
 showRec = input.bool(true, "Last 4H and 15m candle high / low", group = gK)
-recMode = input.string("Last completed candle", "…which high / low", options = ["Last completed candle", "Rolling (last 4 hours / last 15 minutes)"], group = gK, tooltip = "Last completed candle = the high and low of the most recent finished 4H (and 15m) candle. Rolling = the highest high and lowest low of the last 4 hours (and 15 minutes), updated every candle.")
+recMode = input.string("Rolling (last 4 hours / last 15 minutes)", "…which high / low", options = ["Last completed candle", "Rolling (last 4 hours / last 15 minutes)"], group = gK, tooltip = "Last completed candle = the high and low of the most recent finished 4H (and 15m) candle. Rolling = the highest high and lowest low of the last 4 hours (and 15 minutes), updated every candle.")
 showDay = input.bool(true, "Today's high / low", group = gK)
 dayMode = input.string("Regular session (from 9:30 AM)", "…the day starts at", options = ["Regular session (from 9:30 AM)", "Futures day (from 6 PM)", "Midnight (New York)"], group = gK)
 showPD  = input.bool(false, "Yesterday's high / low (same day start)", group = gK)
