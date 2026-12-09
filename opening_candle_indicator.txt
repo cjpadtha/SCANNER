@@ -1,0 +1,318 @@
+//@version=6
+// Opening Candle Indicator (Cole) — fixed 2026-12-07 by Claude. Every statement is on ONE line (pastes without the CE10156 error).
+// Fixes: (1) Sell / Cover now fire on ANY close back through VWAP (before, a trade that slipped back inside the opening candle never got one);
+// (2) only one side at a time (no Buy while short, no Short while long); (3) the opening candle is always 9:30 + N minutes, whatever the chart
+// timeframe (1-min chart builds it from 5 bars; 1-hour chart uses the bar that contains 9:30); (4) re-entry hover text fixed;
+// (5) NEW optional stop at the other side of the opening candle ("Stop" tag + alert).
+// 4-year NQ test of the Buy / Short signals (vault Research 2026-12-07): about break-even (−0.06 / −0.01 / +0.07R). Not a proven edge.
+indicator("Opening Candle Indicator", overlay = true, max_bars_back = 5000, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500)
+
+// ============================================================================
+// 01. SETTINGS
+// ============================================================================
+string GROUP_LINES   = "Line settings"
+string GROUP_TEXT    = "Level values"
+string GROUP_CANDLE  = "Candle settings"
+string GROUP_VWAP    = "VWAP"
+string GROUP_SIGNALS = "Entry and exit signals"
+string GROUP_GENERAL = "General settings"
+string GROUP_MOVE    = "Move label after breakout / breakdown"
+
+color lineHighColor   = input.color(color.red,   "High line color", group = GROUP_LINES)
+int   lineHighWidth   = input.int(2, "High line width", minval = 1, maxval = 5, group = GROUP_LINES)
+color lineLowColor    = input.color(color.green, "Low line color", group = GROUP_LINES)
+int   lineLowWidth    = input.int(2, "Low line width", minval = 1, maxval = 5, group = GROUP_LINES)
+color targetLineColor = input.color(color.white, "Target lines color", group = GROUP_LINES)
+int   targetLineWidth = input.int(1, "Target lines width", minval = 1, maxval = 5, group = GROUP_LINES)
+bool  showHalf = input.bool(true, "Also draw the HALFWAY lines (1×, 3×, 5×…) to compare with the white lines", group = GROUP_LINES)
+color halfColor = input.color(color.new(color.aqua, 70), "Halfway lines color (semi-transparent)", group = GROUP_LINES)
+bool  showQuarter = input.bool(false, "Also draw 1/4 and 3/4 lines between the white lines", group = GROUP_LINES)
+color quarterColor = input.color(color.new(color.purple, 75), "1/4 and 3/4 lines color (semi-transparent)", group = GROUP_LINES)
+int   forwardBars = input.int(10, "Extend lines right of the last closed candle (bars)", minval = 0, maxval = 20, group = GROUP_LINES)
+
+bool   showLevelValues = input.bool(true, "Show high, low and target prices", group = GROUP_TEXT)
+color  highTextColor   = input.color(color.red, "High price text color", group = GROUP_TEXT)
+color  lowTextColor    = input.color(color.green, "Low price text color", group = GROUP_TEXT)
+color  targetTextColor = input.color(color.white, "Target price text color", group = GROUP_TEXT)
+int    levelFontSize   = input.int(12, "Price text size (number)", minval = 7, maxval = 32, group = GROUP_TEXT)
+int    levelTextOffset = input.int(0, "Text offset right of line end (bars)", minval = 0, maxval = 20, group = GROUP_TEXT)
+
+color openCandleColor = input.color(color.white, "Opening candle color", group = GROUP_CANDLE)
+bool  showOpeningZone = input.bool(true, "Show opening session shading", group = GROUP_CANDLE)
+color zoneColor       = input.color(color.new(color.gray, 85), "Shading color", group = GROUP_CANDLE)
+
+bool  showVWAP  = input.bool(true, "Show VWAP line", group = GROUP_VWAP)
+color vwapColor = input.color(color.orange, "VWAP color", group = GROUP_VWAP)
+int   vwapWidth = input.int(2, "VWAP width", minval = 1, maxval = 5, group = GROUP_VWAP)
+
+bool  showSignals = input.bool(true, "Show Buy / Sell signals", group = GROUP_SIGNALS)
+bool  showContext = input.bool(true, "Context: highlight trigger candles + hover reasons + small status line", group = GROUP_SIGNALS)
+bool  showShorts  = input.bool(true, "Also show SHORT signals (mirror of the long rules)", group = GROUP_SIGNALS)
+bool  useStop     = input.bool(true, "Stop = other side of the opening candle (long: opening low · short: opening high)", group = GROUP_SIGNALS, tooltip = "A candle that touches the other side of the opening candle ends the trade with a 'Stop' tag. Without it, a trade that never closes back through VWAP has no exit.")
+color buyColor   = input.color(color.green, "Buy color", group = GROUP_SIGNALS)
+color sellColor  = input.color(color.red, "Sell color", group = GROUP_SIGNALS)
+color stopColor  = input.color(color.orange, "Stop color", group = GROUP_SIGNALS)
+
+int   emaLength = input.int(200, "EMA length", minval = 1, group = GROUP_GENERAL)
+color emaColor  = input.color(color.fuchsia, "EMA color", group = GROUP_GENERAL)
+
+// One compact floating badge for the last CLOSED candle.
+// Its position follows confirmed candles; its numbers refresh with live price.
+bool   showMoveBadge   = input.bool(true, "Show change amount and % label", group = GROUP_MOVE)
+color  moveUpBg        = input.color(color.new(color.green, 78), "Up background", group = GROUP_MOVE)
+color  moveDownBg      = input.color(color.new(color.red, 78), "Down background", group = GROUP_MOVE)
+color  moveTextColor   = input.color(color.white, "Change text color", group = GROUP_MOVE)
+int    moveFontSize    = input.int(11, "Change label text size (number)", minval = 7, maxval = 32, group = GROUP_MOVE)
+int    moveRightBars = input.int(2, "Label distance right of the last candle (bars)", minval = 1, maxval = 20, group = GROUP_MOVE)
+float moveHeadOffsetATR = input.float(0.10, "Label height above the candle top (ATR)", minval = 0.05, maxval = 2.0, step = 0.05, group = GROUP_MOVE)
+
+// ============================================================================
+// 02. SESSION DETECTION (New York time)
+// ============================================================================
+bool use930 = input.bool(true, "Opening candle = 9:30 AM New York (recommended for NQ / futures; untick = TradingView's own session start)", group = GROUP_GENERAL)
+int  orMin  = input.int(5, "Opening candle length (minutes)", minval = 1, maxval = 60, group = GROUP_GENERAL, tooltip = "5 = the 9:30–9:35 candle. On a 1-minute chart it is built from the first 5 one-minute candles. On a chart with bigger candles than this, the first candle of the session is used.")
+float tfMin = timeframe.in_seconds() / 60.0
+int nyMin = hour(time, "America/New_York") * 60 + minute(time, "America/New_York")
+// a bar belongs to the regular session if any part of it is inside 9:30–16:00 (so a 1-hour 9:00 bar counts on an hourly chart)
+bool rth930 = nyMin < 960 and nyMin + tfMin > 570
+bool regularBar = use930 ? rth930 : session.ismarket
+bool customSubsession = syminfo.session != session.regular and syminfo.session != session.extended
+bool newSession = use930 ? (rth930 and not rth930[1]) : (session.isfirstbar_regular or (customSubsession and session.isfirstbar and regularBar))
+bool lastOfficialBar = use930 ? (rth930 and nyMin + tfMin >= 960) : (session.islastbar_regular or (customSubsession and session.islastbar))
+
+// ============================================================================
+// 03. PERSISTENT DATA
+// ============================================================================
+var float openingHigh = na
+var float openingLow  = na
+var float openingRange = na
+var bool  orReady = false          // true once the opening candle is complete
+var int   orStartBar = na
+var float cumulativePV = na
+var float cumulativeVolume = na
+var float sessionVWAP = na
+
+var int   tradeState = 0  // 0: flat, 1: long, -1: after sell (re-entry needs a close above that Sell candle's high)
+var float lastSellHigh = na
+var int   shortState = 0  // 0: flat, 1: short, -1: after cover (re-entry needs a close below that Cover candle's low)
+var float lastCoverLow = na
+
+var array<float> levelPrices = array.new<float>()
+var array<line>  levelLines = array.new<line>()
+var array<label> levelTexts = array.new<label>()
+var array<label> signalLabels = array.new<label>()
+var box openingZone = na
+
+var int   moveBreakSide = 0
+var label moveBadge = na
+var int sigBar = na
+
+var int   lastClosedRegularIndex = na
+var float lastClosedRegularPrice = na
+var float lastClosedRegularHigh = na
+float badgeATR = ta.atr(14)
+
+// ============================================================================
+// 04. NEW SESSION: CLEAN UP, START THE OPENING CANDLE
+// ============================================================================
+if newSession
+    label.delete(moveBadge)
+    moveBadge := na
+    moveBreakSide := 0
+    if array.size(levelLines) > 0
+        for i = 0 to array.size(levelLines) - 1
+            line.delete(array.get(levelLines, i))
+        array.clear(levelLines)
+    if array.size(levelTexts) > 0
+        for i = 0 to array.size(levelTexts) - 1
+            label.delete(array.get(levelTexts, i))
+        array.clear(levelTexts)
+    if array.size(signalLabels) > 0
+        for i = 0 to array.size(signalLabels) - 1
+            label.delete(array.get(signalLabels, i))
+        array.clear(signalLabels)
+    box.delete(openingZone)
+    openingZone := na
+    array.clear(levelPrices)
+    openingHigh := high
+    openingLow := low
+    openingRange := na
+    orReady := false
+    orStartBar := bar_index
+    cumulativePV := 0.0
+    cumulativeVolume := 0.0
+    sessionVWAP := na
+    tradeState := 0
+    lastSellHigh := na
+    shortState := 0
+    lastCoverLow := na
+    lastClosedRegularIndex := na
+    lastClosedRegularPrice := na
+    lastClosedRegularHigh := na
+
+// opening candle still forming (e.g. 9:31–9:34 on a 1-minute chart): widen the range
+bool orBuilding = use930 and regularBar and not orReady and nyMin < 570 + orMin
+if orBuilding and not newSession
+    openingHigh := math.max(openingHigh, high)
+    openingLow := math.min(openingLow, low)
+// the bar that completes the opening candle
+bool orDoneBar = regularBar and not orReady and not na(orStartBar) and (use930 ? nyMin + tfMin >= 570 + orMin : newSession)
+barcolor(orBuilding or orDoneBar or newSession ? openCandleColor : na)
+
+if orDoneBar
+    orReady := true
+    openingRange := openingHigh - openingLow
+    // Levels order: High, Low, H1..H5, L1..L5.
+    array.push(levelPrices, openingHigh)
+    array.push(levelPrices, openingLow)
+    for i = 1 to 5
+        array.push(levelPrices, openingHigh + 2.0 * i * openingRange)
+    for i = 1 to 5
+        array.push(levelPrices, openingLow - 2.0 * i * openingRange)
+    for i = 0 to array.size(levelPrices) - 1
+        float price = array.get(levelPrices, i)
+        color levelColor = i == 0 ? lineHighColor : i == 1 ? lineLowColor : targetLineColor
+        int levelWidth = i == 0 ? lineHighWidth : i == 1 ? lineLowWidth : targetLineWidth
+        array.push(levelLines, line.new(orStartBar, price, bar_index + forwardBars, price, xloc = xloc.bar_index, extend = extend.none, color = levelColor, width = levelWidth))
+        if showLevelValues
+            color valueColor = i == 0 ? highTextColor : i == 1 ? lowTextColor : targetTextColor
+            array.push(levelTexts, label.new(bar_index + forwardBars + levelTextOffset, price, text = str.tostring(price, format.mintick), xloc = xloc.bar_index, yloc = yloc.price, style = label.style_none, color = color(na), textcolor = valueColor, size = levelFontSize, textalign = text.align_left))
+    if showHalf
+        for i = 1 to 5
+            for hp in array.from(openingHigh + (2.0 * i - 1.0) * openingRange, openingLow - (2.0 * i - 1.0) * openingRange)
+                array.push(levelLines, line.new(orStartBar, hp, bar_index + forwardBars, hp, xloc = xloc.bar_index, extend = extend.none, color = halfColor, width = 1, style = line.style_dashed))
+    if showQuarter
+        for k = 0 to 4
+            for f in array.from(0.5, 1.5)
+                for qp in array.from(openingHigh + (2.0 * k + f) * openingRange, openingLow - (2.0 * k + f) * openingRange)
+                    array.push(levelLines, line.new(orStartBar, qp, bar_index + forwardBars, qp, xloc = xloc.bar_index, extend = extend.none, color = quarterColor, width = 1, style = line.style_dotted))
+    if showOpeningZone
+        openingZone := box.new(left = orStartBar, right = bar_index + 1, top = openingHigh, bottom = openingLow, xloc = xloc.bar_index, border_color = color.new(zoneColor, 100), bgcolor = zoneColor)
+
+// ============================================================================
+// 05. LINE BUFFER DURING THE SESSION; FINALIZE AT THE OFFICIAL CLOSE
+// ============================================================================
+bool finalizeSession = (regularBar and lastOfficialBar and barstate.isconfirmed) or (not regularBar and regularBar[1])
+int lineEndIndex = finalizeSession ? (regularBar ? bar_index : nz(lastClosedRegularIndex, bar_index)) : bar_index + forwardBars
+if orReady and ((regularBar and barstate.isconfirmed) or finalizeSession)
+    if array.size(levelLines) > 0
+        for i = 0 to array.size(levelLines) - 1
+            line.set_x2(array.get(levelLines, i), lineEndIndex)
+    if array.size(levelTexts) > 0
+        for i = 0 to array.size(levelTexts) - 1
+            label.set_x(array.get(levelTexts, i), lineEndIndex + levelTextOffset)
+if regularBar and not na(openingZone)
+    box.set_right(openingZone, bar_index)
+
+// ============================================================================
+// 06. REGULAR-SESSION VWAP AND EMA
+// ============================================================================
+if regularBar and not na(orStartBar) and not na(volume) and volume > 0
+    cumulativePV += hlc3 * volume
+    cumulativeVolume += volume
+    sessionVWAP := cumulativeVolume > 0 ? cumulativePV / cumulativeVolume : na
+plot(showVWAP and regularBar ? sessionVWAP : na, title = "VWAP", color = vwapColor, linewidth = vwapWidth, style = plot.style_linebr)
+plot(ta.ema(close, emaLength), title = "EMA 200", color = emaColor, linewidth = 2)
+
+// ============================================================================
+// 07. BUY / SELL / SHORT / COVER / STOP (confirmed candles only, one side at a time)
+// ============================================================================
+bool sigOK = showSignals and regularBar and barstate.isconfirmed and orReady and not orDoneBar and not na(sessionVWAP)
+string vw = str.tostring(sessionVWAP, format.mintick)
+// ── long side
+if sigOK and tradeState == 1
+    if useStop and low <= openingLow
+        array.push(signalLabels, label.new(bar_index, low, text = "Stop", xloc = xloc.bar_index, yloc = yloc.belowbar, color = color(na), style = label.style_none, textcolor = stopColor, size = size.normal, tooltip = showContext ? "Long stopped: touched the opening low " + str.tostring(openingLow, format.mintick) : ""))
+        alert("Opening candle: LONG STOPPED at " + str.tostring(openingLow, format.mintick) + " (" + syminfo.ticker + ")", alert.freq_once_per_bar_close)
+        tradeState := 0
+        sigBar := bar_index
+    else if close < sessionVWAP
+        array.push(signalLabels, label.new(bar_index, high, text = "Sell", xloc = xloc.bar_index, yloc = yloc.abovebar, color = color(na), style = label.style_none, textcolor = sellColor, size = size.normal, tooltip = showContext ? "Exit long: closed " + str.tostring(close, format.mintick) + " < VWAP " + vw : ""))
+        alert("Opening candle: SELL (exit long) " + str.tostring(close, format.mintick) + " < VWAP " + vw + " (" + syminfo.ticker + ")", alert.freq_once_per_bar_close)
+        lastSellHigh := high
+        tradeState := -1
+        sigBar := bar_index
+else if sigOK and shortState != 1
+    bool reBuy = tradeState == -1 and close > lastSellHigh and close > sessionVWAP
+    bool newBuy = tradeState == 0 and close > openingHigh and close > sessionVWAP
+    if reBuy or newBuy
+        string why = reBuy ? "Re-entry: closed " + str.tostring(close, format.mintick) + " > last Sell candle high " + str.tostring(lastSellHigh, format.mintick) + " and > VWAP " + vw : "Closed " + str.tostring(close, format.mintick) + " > opening high " + str.tostring(openingHigh, format.mintick) + " and > VWAP " + vw
+        array.push(signalLabels, label.new(bar_index, low, text = "Buy", xloc = xloc.bar_index, yloc = yloc.belowbar, color = color(na), style = label.style_none, textcolor = buyColor, size = size.normal, tooltip = showContext ? why + (useStop ? "\nStop: opening low " + str.tostring(openingLow, format.mintick) : "") : ""))
+        alert("Opening candle: BUY " + str.tostring(close, format.mintick) + (useStop ? " stop " + str.tostring(openingLow, format.mintick) : "") + " (" + syminfo.ticker + ")", alert.freq_once_per_bar_close)
+        tradeState := 1
+        sigBar := bar_index
+// ── short side (mirror); blocked while a long is open, including one opened on this candle
+if sigOK and showShorts and shortState == 1
+    if useStop and high >= openingHigh
+        array.push(signalLabels, label.new(bar_index, high, text = "Stop", xloc = xloc.bar_index, yloc = yloc.abovebar, color = color(na), style = label.style_none, textcolor = stopColor, size = size.normal, tooltip = showContext ? "Short stopped: touched the opening high " + str.tostring(openingHigh, format.mintick) : ""))
+        alert("Opening candle: SHORT STOPPED at " + str.tostring(openingHigh, format.mintick) + " (" + syminfo.ticker + ")", alert.freq_once_per_bar_close)
+        shortState := 0
+        sigBar := bar_index
+    else if close > sessionVWAP
+        array.push(signalLabels, label.new(bar_index, low, text = "Cover", xloc = xloc.bar_index, yloc = yloc.belowbar, color = color(na), style = label.style_none, textcolor = buyColor, size = size.normal, tooltip = showContext ? "Exit short: closed " + str.tostring(close, format.mintick) + " > VWAP " + vw : ""))
+        alert("Opening candle: COVER (exit short) " + str.tostring(close, format.mintick) + " > VWAP " + vw + " (" + syminfo.ticker + ")", alert.freq_once_per_bar_close)
+        lastCoverLow := low
+        shortState := -1
+        sigBar := bar_index
+else if sigOK and showShorts and tradeState != 1 and (na(sigBar) or sigBar != bar_index)
+    bool reShort = shortState == -1 and close < lastCoverLow and close < sessionVWAP
+    bool newShort = shortState == 0 and close < openingLow and close < sessionVWAP
+    if reShort or newShort
+        string why = reShort ? "Re-entry: closed " + str.tostring(close, format.mintick) + " < last Cover candle low " + str.tostring(lastCoverLow, format.mintick) + " and < VWAP " + vw : "Closed " + str.tostring(close, format.mintick) + " < opening low " + str.tostring(openingLow, format.mintick) + " and < VWAP " + vw
+        array.push(signalLabels, label.new(bar_index, high, text = "Short", xloc = xloc.bar_index, yloc = yloc.abovebar, color = color(na), style = label.style_none, textcolor = sellColor, size = size.normal, tooltip = showContext ? why + (useStop ? "\nStop: opening high " + str.tostring(openingHigh, format.mintick) : "") : ""))
+        alert("Opening candle: SHORT " + str.tostring(close, format.mintick) + (useStop ? " stop " + str.tostring(openingHigh, format.mintick) : "") + " (" + syminfo.ticker + ")", alert.freq_once_per_bar_close)
+        shortState := 1
+        sigBar := bar_index
+
+// ============================================================================
+// 08. OPENING HIGH BREAKOUT / LOW BREAKDOWN ALERTS
+// ============================================================================
+bool openingBreakout = regularBar and orReady and not orDoneBar and not na(sessionVWAP) and close[1] < openingHigh and close > openingHigh and close > sessionVWAP
+bool openingBreakdown = regularBar and orReady and not orDoneBar and not na(sessionVWAP) and close[1] > openingLow and close < openingLow and close < sessionVWAP
+alertcondition(openingBreakdown, title = "OPENING LOW BREAKDOWN", message = "The previous candle was above the opening low; the current candle broke below it and closed below VWAP")
+alertcondition(openingBreakout, title = "OPENING HIGH BREAKOUT", message = "The previous candle was below the opening high; the current candle broke above it and closed above VWAP")
+
+// ============================================================================
+// 09. LIVE PRICE-CHANGE BADGE (right of last confirmed regular candle)
+// ============================================================================
+if regularBar and barstate.isconfirmed and orReady and not orDoneBar
+    if close > openingHigh
+        moveBreakSide := 1
+    else if close < openingLow
+        moveBreakSide := -1
+if regularBar and barstate.isconfirmed
+    lastClosedRegularIndex := bar_index
+    lastClosedRegularPrice := close
+    lastClosedRegularHigh := high
+if barstate.islast
+    if showMoveBadge and moveBreakSide != 0 and orReady and not na(lastClosedRegularIndex)
+        float referencePrice = moveBreakSide == 1 ? openingHigh : openingLow
+        float badgeLivePrice = regularBar ? close : lastClosedRegularPrice
+        float priceChange = badgeLivePrice - referencePrice
+        float percentChange = referencePrice != 0 ? (priceChange / referencePrice) * 100.0 : 0.0
+        int badgeX = lastClosedRegularIndex + moveRightBars
+        float badgeY = lastClosedRegularHigh + math.max(nz(badgeATR, 0.0) * moveHeadOffsetATR, syminfo.mintick * 3)
+        color badgeBackground = priceChange >= 0 ? moveUpBg : moveDownBg
+        string sign = priceChange > 0 ? "+" : ""
+        string pctSign = percentChange > 0 ? "+" : ""
+        string badgeText = sign + str.tostring(priceChange, format.mintick) + "  (" + pctSign + str.tostring(percentChange, "#.00") + "%)"
+        if na(moveBadge)
+            moveBadge := label.new(x = badgeX, y = badgeY, text = badgeText, xloc = xloc.bar_index, yloc = yloc.price, style = label.style_label_left, color = badgeBackground, textcolor = moveTextColor, size = moveFontSize, textalign = text.align_center)
+        else
+            label.set_xy(moveBadge, badgeX, badgeY)
+            label.set_text(moveBadge, badgeText)
+            label.set_color(moveBadge, badgeBackground)
+            label.set_textcolor(moveBadge, moveTextColor)
+            label.set_size(moveBadge, moveFontSize)
+    else
+        label.delete(moveBadge)
+        moveBadge := na
+
+// ============================================================================
+// 10. CONTEXT: trigger-candle highlight + one compact status line
+// ============================================================================
+barcolor(showContext and sigBar == bar_index ? color.yellow : na, title = "Signal candle")
+var table ctx = table.new(position.bottom_right, 1, 1, bgcolor = color.new(color.black, 30))
+if showContext and barstate.islast and orReady
+    string st = tradeState == 1 ? "LONG (stop " + (useStop ? str.tostring(openingLow, format.mintick) : "none") + ")" : shortState == 1 ? "SHORT (stop " + (useStop ? str.tostring(openingHigh, format.mintick) : "none") + ")" : "flat · waiting"
+    table.cell(ctx, 0, 0, "OH " + str.tostring(openingHigh, format.mintick) + " · OL " + str.tostring(openingLow, format.mintick) + " · VWAP " + str.tostring(sessionVWAP, format.mintick) + " · " + st, text_color = color.white, text_size = size.tiny)
