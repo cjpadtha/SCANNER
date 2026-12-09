@@ -7,11 +7,12 @@
 //  NEW: ★ HIGH-PROBABILITY order blocks = an OB with confluence: a 4H / 15m swing high or low (HTF support / resistance)
 //       inside or next to it, and/or a same-direction FVG, and/or a same-direction rejection block overlapping it.
 //       Yellow thick border + "★ HP" tag listing the reasons, an alert when it forms and when price first comes back to it.
-//  NEW: key levels: 4H / 15m / 5m high / low (rolling by the clock, or last finished candle), today's high / low, yesterday's (optional), opening 15-minute range.
+//  NEW: key levels: 4H / 15m / extra TF (default 1H) high / low (rolling by the clock, or last finished candle), today's high / low, yesterday's (optional), opening 15-minute range.
 //  CLEANER: shorter tags, FVGs as light fills, FVGs / RBs inside a ★ OB hidden, key levels at the same price merged into one label.
 //  NEW: inverse FVGs (IFVG): the first candle to get past an FVG closes through it -> box flips colour (▼/▲ IFVG). Already passed before -> removed + alert.
 //  FVGs are drawn the moment candle 3 closes; min gap lowered to 0.1 × ATR so clear gaps after big candles are not skipped.
 //  OB = last down (up) candle before the turn, confirmed by the next candle closing the other way; zone = that candle's wick to wick.
+//  NEW: trend panel (bottom left): small mini charts of the 4H, 15m and chart timeframe with trend + last BOS / CHoCH; show all or one.
 //  Every statement is on ONE line (pastes without the CE10156 line-continuation error).
 //  Non-repainting: HTF values only update after the HTF candle closes.
 //  Vault note: FVGs tested ≈ coin flip on NQ; this is a context / marking tool, not a proven edge.
@@ -72,8 +73,9 @@ fvgMidT = input.int(30, "FVG middle line transparency (100 = hidden)", minval = 
 fvgEnd  = input.string("A candle CLOSES through the far side", "FVG is removed when", options = ["A candle CLOSES through the far side", "A wick goes all the way through it"], group = gF, tooltip = "The FVG box never moves or shrinks: wicks into it leave it exactly where it formed.")
 
 gK = "Key levels (no confirmation needed)"
-showRec = input.bool(true, "4H, 15m and 5m high / low", group = gK)
-recMode = input.string("Rolling: highest / lowest of the last 4 hours, 15 minutes, 5 minutes (by the clock)", "…which high / low", options = ["Rolling: highest / lowest of the last 4 hours, 15 minutes, 5 minutes (by the clock)", "Last finished 4H / 15m / 5m candle"], group = gK, tooltip = "Rolling = the highest high and lowest low of every candle in the last 4 hours / 15 minutes / 5 minutes of clock time, updated every candle (the line starts at the candle that made it). Last finished = the high and low of the most recent closed 4H / 15m / 5m candle. Turn extended hours ON for futures, or the last 4 hours can reach back into yesterday.")
+showRec = input.bool(true, "4H, 15m and extra timeframe high / low", group = gK)
+tfX     = input.timeframe("60", "Extra high / low timeframe", group = gK, tooltip = "1H splits 15m → 1H → 4H evenly. 2H also works; 6H mostly repeats the 4H and day levels.")
+recMode = input.string("Rolling: highest / lowest of the last 4H / 15m / extra timeframe (by the clock)", "…which high / low", options = ["Rolling: highest / lowest of the last 4H / 15m / extra timeframe (by the clock)", "Last finished 4H / 15m / extra timeframe candle"], group = gK, tooltip = "Rolling = the highest high and lowest low of every candle in the last 4 hours / 15 minutes / extra timeframe of clock time, updated every candle (the line starts at the candle that made it). Last finished = the high and low of the most recent closed 4H / 15m / extra timeframe candle. Turn extended hours ON for futures, or the last 4 hours can reach back into yesterday.")
 showDay = input.bool(true, "Today's high / low", group = gK)
 dayMode = input.string("Regular session (from 9:30 AM)", "…the day starts at", options = ["Regular session (from 9:30 AM)", "Futures day (from 6 PM)", "Midnight (New York)"], group = gK)
 showPD  = input.bool(false, "Yesterday's high / low (same day start)", group = gK)
@@ -84,6 +86,14 @@ orC     = input.color(color.new(color.orange, 0), "Opening range colour", group 
 
 mergeHP = input.bool(true, "Hide FVGs / RBs sitting fully inside a ★ OB (already named in its tag)", group = "Zones")
 zExt = input.int(25, "Extend zones this many candles past the last candle", minval = 0, maxval = 400, group = "Zones")
+gB = "Trend panel (mini charts)"
+pnOn   = input.bool(true, "Show trend panel", group = gB)
+pnMode = input.string("All side by side", "Show", options = ["All side by side", "4H only", "15m only", "Chart timeframe only"], group = gB, tooltip = "4H / 15m = the two structure timeframes set above. Header = trend and the last break (BOS or CHoCH).")
+pnPos  = input.string("Bottom left", "Corner", options = ["Bottom left", "Bottom right", "Top left", "Top right"], group = gB)
+pnN    = input.int(16, "Candles per mini chart", minval = 6, maxval = 30, group = gB)
+pnR    = input.int(8, "Mini chart height (rows)", minval = 4, maxval = 16, group = gB)
+pnW    = input.float(0.25, "Cell width (% of chart)", minval = 0.05, maxval = 2, step = 0.05, group = gB)
+pnH    = input.float(0.6, "Cell height (% of chart)", minval = 0.1, maxval = 3, step = 0.1, group = gB)
 keepBroken = input.bool(false, "Keep broken / filled zones on chart (faded)", group = "Zones")
 
 // one colour, different strength per timeframe
@@ -577,7 +587,7 @@ else if orBar and not na(orH)
     orL := math.min(orL, low)
 [k4H, k4L, k4T] = request.security(syminfo.tickerid, tfH, [high[1], low[1], time[1]], lookahead = barmerge.lookahead_on)
 [k15H, k15L, k15T] = request.security(syminfo.tickerid, tfM, [high[1], low[1], time[1]], lookahead = barmerge.lookahead_on)
-[k5H, k5L, k5T] = request.security(syminfo.tickerid, "5", [high[1], low[1], time[1]], lookahead = barmerge.lookahead_on)
+[k5H, k5L, k5T] = request.security(syminfo.tickerid, tfX, [high[1], low[1], time[1]], lookahead = barmerge.lookahead_on)
 // Rolling high / low by CLOCK time: every chart candle that opened in the last `mins` minutes (up to 499 candles back).
 // Returns the high, the low, and the time of the candle that made each one (so the line starts there).
 rollHL(int mins) =>
@@ -619,17 +629,17 @@ if barstate.islast
     keyB.clear()
     box.delete(orBox)
     orBox := na
-    bool roll = recMode != "Last finished 4H / 15m / 5m candle"
+    bool roll = recMode != "Last finished 4H / 15m / extra timeframe candle"
     if showRec
         [r4H, r4L, r4HT, r4LT] = rollHL(240)
         [r15H, r15L, r15HT, r15LT] = rollHL(15)
-        [r5H, r5L, r5HT, r5LT] = rollHL(5)
+        [r5H, r5L, r5HT, r5LT] = rollHL(int(timeframe.in_seconds(tfX) / 60))
         keyLine(roll ? r4HT : k4T, roll ? r4H : k4H, roll ? "4H high" : nmH + " candle high", keyC, 2, line.style_dashed)
         keyLine(roll ? r4LT : k4T, roll ? r4L : k4L, roll ? "4H low" : nmH + " candle low", keyC, 2, line.style_dashed)
         keyLine(roll ? r15HT : k15T, roll ? r15H : k15H, roll ? "15m high" : nmM + " candle high", color.new(keyC, 35), 1, line.style_dashed)
         keyLine(roll ? r15LT : k15T, roll ? r15L : k15L, roll ? "15m low" : nmM + " candle low", color.new(keyC, 35), 1, line.style_dashed)
-        keyLine(roll ? r5HT : k5T, roll ? r5H : k5H, roll ? "5m high" : "5m candle high", color.new(keyC, 55), 1, line.style_dotted)
-        keyLine(roll ? r5LT : k5T, roll ? r5L : k5L, roll ? "5m low" : "5m candle low", color.new(keyC, 55), 1, line.style_dotted)
+        keyLine(roll ? r5HT : k5T, roll ? r5H : k5H, tfName(tfX) + (roll ? " high" : " candle high"), color.new(keyC, 20), 1, line.style_dotted)
+        keyLine(roll ? r5LT : k5T, roll ? r5L : k5L, tfName(tfX) + (roll ? " low" : " candle low"), color.new(keyC, 20), 1, line.style_dotted)
     if showDay
         keyLine(dT, dH, "Day high", keyC, 2, line.style_solid)
         keyLine(dT, dL, "Day low", keyC, 2, line.style_solid)
@@ -677,6 +687,63 @@ if showTable and barstate.islast
     table.cell(tb, 1, 4, "", text_size = sz)
     table.cell(tb, 2, 4, "▲ " + str.tostring(countHP(bullOB, true)), text_color = bullC, text_size = sz)
     table.cell(tb, 3, 4, "▼ " + str.tostring(countHP(bearOB, false)), text_color = bearC, text_size = sz)
+
+// ── Trend panel: mini charts of each timeframe (bottom left by default) ──
+pkHTF(int n) =>
+    array<float> a = array.new<float>()
+    for i = n - 1 to 0
+        a.push(open[i])
+        a.push(high[i])
+        a.push(low[i])
+        a.push(close[i])
+    a
+aPH = request.security(syminfo.tickerid, tfH, pkHTF(pnN))
+aPM = request.security(syminfo.tickerid, tfM, pkHTF(pnN))
+aPL = pkHTF(pnN)
+pnLoc = pnPos == "Bottom left" ? position.bottom_left : pnPos == "Bottom right" ? position.bottom_right : pnPos == "Top left" ? position.top_left : position.top_right
+var table pn = table.new(pnLoc, 3 * (pnN + 1), pnR + 2, bgcolor = color.new(#000000, 35), border_width = 0, frame_width = 0)
+varip bool pnMerged = false
+drawMini(int c0, array<float> a, string nm, int tr, int bk) =>
+    int n = a.size() / 4
+    float hi = na
+    float lo = na
+    for k = 0 to n - 1
+        float h = a.get(4 * k + 1)
+        float l = a.get(4 * k + 2)
+        if not na(h)
+            hi := na(hi) ? h : math.max(hi, h)
+            lo := na(lo) ? l : math.min(lo, l)
+    color tc = tr == 1 ? bullC : tr == -1 ? bearC : color.gray
+    string head = nm + " " + (tr == 1 ? "▲ UP" : tr == -1 ? "▼ DOWN" : "–") + (bk == 0 ? "" : math.abs(bk) == 2 ? " · CHoCH" : " · BOS")
+    pn.cell(c0, 0, head, text_color = tc, text_size = size.tiny, text_halign = text.align_left)
+    if not pnMerged
+        pn.merge_cells(c0, 0, c0 + n - 1, 0)
+    float step = na(hi) or hi == lo ? 1.0 : (hi - lo) / pnR
+    for k = 0 to n - 1
+        float o = a.get(4 * k)
+        float h = a.get(4 * k + 1)
+        float l = a.get(4 * k + 2)
+        float c = a.get(4 * k + 3)
+        color cc = c >= o ? bullC : bearC
+        for r = 1 to pnR
+            float top = hi - (r - 1) * step
+            float bot = hi - r * step
+            bool inW = not na(h) and math.min(top, h) >= math.max(bot, l)
+            bool inB = not na(h) and math.min(top, math.max(o, c)) >= math.max(bot, math.min(o, c))
+            pn.cell(c0 + k, r, "", width = pnW, height = pnH, bgcolor = inB ? color.new(cc, 0) : inW ? color.new(cc, 65) : color.new(#000000, 100))
+    pn.cell(c0 + n, 0, "", width = pnW, height = pnH)
+    true
+if pnOn and barstate.islast
+    int col = 0
+    if pnMode == "All side by side" or pnMode == "4H only"
+        drawMini(col, aPH, nmH, hTrend, hBK)
+        col += pnN + 1
+    if pnMode == "All side by side" or pnMode == "15m only"
+        drawMini(col, aPM, nmM, mTrend, mBK)
+        col += pnN + 1
+    if pnMode == "All side by side" or pnMode == "Chart timeframe only"
+        drawMini(col, aPL, nmL, lTrend, lBK)
+    pnMerged := true
 
 // ── Alerts ──────────────────────────────────────────────────────────────────
 alertcondition(bullConv > 0 or bearConv > 0, "New inverse FVG (IFVG)", "An FVG was closed through by the first candle to pass it: now an inverse FVG")
