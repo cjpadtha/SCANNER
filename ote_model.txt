@@ -19,6 +19,7 @@
 //  broken swing and the break up to the highest high since -> limit at 70.5% (OTE 62–79% shaded, fib 0 / 0.5 / 0.62 / 0.705 / 0.79 / 1 / −0.27 drawn).
 //  Optional: FVG and/or order block inside the OTE zone, SMT vs ES. Stop = leg low − 2. Target = leg high / −27% / 2R. Cancel: 60 candles, 15:30, opposite break.
 //  ⚠ Vault backtest 2023-01 → 2026-11: no edge (−0.11 to +0.03R per trade, 21 variants). Study tool, not a proven model. ★ MAIN unchanged.
+//  CLEAN VIEW: bias banner on top; zones styled by importance (★ BUY / SELL zones bold), zones against the bias or far away hidden.
 //  Every statement is on ONE line (pastes without the CE10156 line-continuation error).
 //  Non-repainting: HTF values only update after the HTF candle closes.
 //  Vault note: FVGs tested ≈ coin flip on NQ; this is a context / marking tool, not a proven edge.
@@ -63,7 +64,7 @@ useFVG  = input.bool(true, "Confluence: same-direction FVG overlapping or touchi
 useRB   = input.bool(true, "Confluence: same-direction rejection block overlapping or touching the OB", group = gP)
 hpTol   = input.float(0.25, "Counts as 'at the OB' if within (× ATR 14)", minval = 0, step = 0.05, group = gP)
 hpKeep  = input.int(5, "HTF swing levels remembered per side and timeframe", minval = 1, maxval = 20, group = gP)
-hpCol   = input.color(color.new(color.yellow, 0), "High-probability border colour", group = gP)
+hpCol   = input.color(color.new(color.white, 0), "High-probability border colour", group = gP)
 
 gR = "Rejection blocks (chart TF) — dotted border"
 showRB = input.bool(true, "Show", group = gR)
@@ -116,12 +117,18 @@ revLenD = input.int(3, "Daily swing strength (days each side)", minval = 1, maxv
 revN   = input.int(4, "How many to keep (newest)", minval = 1, maxval = 20, group = gV)
 revC4  = input.color(color.new(#4fc3f7, 0), "4H reversal colour", group = gV)
 revCD  = input.color(color.new(#ce93d8, 0), "Daily reversal colour", group = gV)
+gCV = "Clean view (read the chart at a glance)"
+cvTrend = input.bool(true, "Only show zones that agree with the bias", group = gCV, tooltip = "Bias up -> only buy zones (green, below price). Bias down -> only sell zones (red). Mixed -> both.")
+cvSrc   = input.string("4H + 15m agree", "Bias comes from", options = ["4H + 15m agree", "15m", "4H"], group = gCV)
+cvNear  = input.float(10, "Hide zones farther than (× ATR) from price (0 = show all)", minval = 0, step = 1, group = gCV)
+cvBanner = input.bool(true, "Bias banner (top centre)", group = gCV)
 gB = "Trend panel (mini charts)"
 pnOn   = input.bool(true, "Show trend panel", group = gB)
-pnMode = input.string("All (stacked)", "Show", options = ["All (stacked)", "4H only", "15m only", "Chart timeframe only"], group = gB, tooltip = "One row per timeframe: trend + last break, a mini chart of the last candles (bar height = where each candle closed in the range, green = up candle, red = down), and the last swing high / low.")
+pnMode = input.string("All (stacked)", "Show", options = ["All (stacked)", "4H only", "15m only", "Chart timeframe only"], group = gB, tooltip = "One row per timeframe: trend + last break, a trend pattern of the last candles (green ╱ = rising, red ╲ = falling, grey ━ = consolidation), and the last swing high / low.")
 pnPos  = input.string("Bottom left", "Corner", options = ["Bottom left", "Bottom right", "Top left", "Top right"], group = gB)
 pnN    = input.int(16, "Candles per mini chart", minval = 6, maxval = 30, group = gB)
 pnSize = input.string("Small", "Text size", options = ["Tiny", "Small", "Normal"], group = gB)
+pnFlat = input.float(0.12, "Consolidation if a 2-candle move is under (share of the range)", minval = 0, maxval = 0.5, step = 0.01, group = gB)
 keepBroken = input.bool(false, "Keep broken / filled zones on chart (faded)", group = "Zones")
 
 // one colour, different strength per timeframe
@@ -595,10 +602,6 @@ hideUnder(array<box> zs, array<line> mids, array<box> obs, bool isBull, string k
         if mids.size() > i
             mids.get(i).set_color(color.new(zc, hide ? 100 : fvgMidT))
     true
-hideUnder(bullFVG, bullMid, bullOB, true, "FVG")
-hideUnder(bearFVG, bearMid, bearOB, false, "FVG")
-hideUnder(bullRB, noMid, bullOB, true, "RB")
-hideUnder(bearRB, noMid, bearOB, false, "RB")
 
 // ── KEY LEVELS: last 4H / 15m candle, today's high / low, opening 15-minute range ──
 string NY = "America/New_York"
@@ -659,13 +662,13 @@ var box orBox = na
 keyLine(int x1, float y, string txt, color c, int w, string st) =>
     bool merged = false
     if not na(y) and not na(x1)
-        for b in keyB
-            if not merged and math.abs(b.get_y() - y) <= atr * 0.1
-                b.set_text(txt + " · " + b.get_text())
+        for [i, l] in keyL
+            if not merged and math.abs(l.get_y1() - y) <= atr * 0.1
+                keyB.get(i).set_text(txt + " · " + keyB.get(i).get_text())
                 merged := true
         if not merged
             keyL.push(line.new(x1, y, time, y, xloc.bar_time, extend = extend.right, color = c, width = w, style = st))
-            keyB.push(label.new(time + 4 * timeframe.in_seconds() * 1000, y, txt + " " + str.tostring(y, format.mintick), xloc.bar_time, style = str.contains(txt, "low") ? label.style_label_upper_left : label.style_label_lower_left, color = color.new(#000000, 30), textcolor = c, size = size.tiny))
+            keyB.push(label.new(time + 4 * timeframe.in_seconds() * 1000, y + (str.contains(txt, "low") ? -0.35 : 0.35) * atr, txt + " " + str.tostring(y, format.mintick), xloc.bar_time, style = label.style_label_left, color = #00000000, textcolor = c, size = size.small))
     true
 if barstate.islast
     for l in keyL
@@ -926,7 +929,7 @@ if showTable and barstate.islast
     table.cell(tb, 3, 4, "▼ " + str.tostring(countHP(bearOB, false)), text_color = bearC, text_size = sz)
 
 // ── Trend panel: one readable row per timeframe (bottom left by default) ──
-// Row = timeframe | trend + last break | mini chart (one bar per candle: height = where it closed in the range, green up / red down) | swing high / low.
+// Row = timeframe | trend + last break | trend pattern (green ╱ rising, red ╲ falling, grey ━ consolidation) | swing high / low.
 pkHTF(int n) =>
     array<float> a = array.new<float>()
     for i = n - 1 to 0
@@ -953,12 +956,13 @@ drawRow(int row, array<float> a, string nm, int tr, int bk, float sh, float sl) 
     color tc = tr == 1 ? bullC : tr == -1 ? bearC : color.gray
     pn.cell(0, row, nm, text_color = color.white, text_size = pnSz, text_halign = text.align_left)
     pn.cell(1, row, (tr == 1 ? "▲ UP" : tr == -1 ? "▼ DOWN" : "–") + (bk == 0 ? "" : math.abs(bk) == 2 ? " CHoCH" : " BOS"), text_color = tc, text_size = pnSz, text_halign = text.align_left)
-    string bars = "▁▂▃▄▅▆▇█"
+    float rng = na(hi) or hi == lo ? 1.0 : hi - lo
     for k = 0 to n - 1
-        float o = a.get(4 * k)
         float c = a.get(4 * k + 3)
-        int lv = na(c) or na(hi) or hi == lo ? 0 : int(math.round((c - lo) / (hi - lo) * 7))
-        pn.cell(2 + k, row, na(c) ? " " : str.substring(bars, lv, lv + 1), text_color = c >= o ? bullC : bearC, text_size = pnSz)
+        float pc = a.get(4 * math.max(k - 2, 0) + 3)
+        float ch = na(c) or na(pc) ? 0.0 : c - pc
+        bool flat = math.abs(ch) < pnFlat * rng
+        pn.cell(2 + k, row, na(c) ? " " : flat ? "━" : ch > 0 ? "╱" : "╲", text_color = flat ? color.gray : ch > 0 ? bullC : bearC, text_size = pnSz)
     pn.cell(2 + n, row, "H " + swTxt(sh) + "  L " + swTxt(sl), text_color = color.new(color.white, 30), text_size = pnSz, text_halign = text.align_left)
     true
 if pnOn and barstate.islast
@@ -971,6 +975,92 @@ if pnOn and barstate.islast
         row += 1
     if pnMode == "All (stacked)" or pnMode == "Chart timeframe only"
         drawRow(row, aPL, nmL, lTrend, lBK, lSH, lSL)
+
+// ── CLEAN VIEW: one look = bias + where to trade ─────────────────────────────
+// Zones are styled by IMPORTANCE, not by type: ★ OB (confluence) = solid fill + bold border + "BUY / SELL ★"; plain OB = light fill;
+// FVG = faint fill; RB / IFVG = thin outline only. Zones against the bias or far from price are hidden. Re-styled on the last candle only.
+int bias = cvSrc == "15m" ? mTrend : cvSrc == "4H" ? hTrend : (hTrend == mTrend ? hTrend : 0)
+styleZones(array<box> zs, array<line> mids, bool isBull, string kind, array<box> obs) =>
+    color zc = isBull ? bullC : bearC
+    for [i, z] in zs
+        float top = z.get_top()
+        float bot = z.get_bottom()
+        int key = z.get_left() * 2 + (isBull ? 1 : 0)
+        bool hp = kind == "OB" and hpWhy.contains(key)
+        bool off = cvTrend and bias != 0 and (isBull ? 1 : -1) != bias
+        off := off or (cvNear > 0 and not (close <= top and close >= bot) and math.min(math.abs(close - top), math.abs(close - bot)) > cvNear * atr)
+        off := off or (kind == "OB" and onlyHP and not hp)
+        if not off and mergeHP and (kind == "FVG" or kind == "RB")
+            for o in obs
+                if hpWhy.contains(o.get_left() * 2 + (isBull ? 1 : 0)) and top <= o.get_top() and bot >= o.get_bottom()
+                    off := true
+        z.set_text_halign(text.align_right)
+        z.set_text_size(size.small)
+        if off
+            z.set_bgcolor(color.new(zc, 100))
+            z.set_border_color(color.new(zc, 100))
+            z.set_text("")
+        else if hp
+            z.set_bgcolor(color.new(zc, 70))
+            z.set_border_color(color.new(zc, 0))
+            z.set_border_width(2)
+            z.set_border_style(line.style_solid)
+            z.set_text((isBull ? "BUY ★ " : "SELL ★ ") + hpWhy.get(key))
+            z.set_text_color(color.white)
+        else if kind == "OB"
+            z.set_bgcolor(color.new(zc, 84))
+            z.set_border_color(color.new(zc, 100))
+            z.set_text(isBull ? "▲ OB" : "▼ OB")
+            z.set_text_color(color.new(zc, 10))
+        else if kind == "FVG"
+            z.set_bgcolor(color.new(zc, 92))
+            z.set_border_color(color.new(zc, 100))
+            z.set_text("FVG")
+            z.set_text_color(color.new(zc, 40))
+        else
+            z.set_bgcolor(color.new(zc, 100))
+            z.set_border_color(color.new(zc, kind == "IFVG" ? 35 : 55))
+            z.set_border_width(1)
+            z.set_border_style(kind == "IFVG" ? line.style_solid : line.style_dotted)
+            z.set_text(kind)
+            z.set_text_color(color.new(zc, 45))
+        if mids.size() > i
+            mids.get(i).set_color(color.new(zc, off ? 100 : kind == "FVG" ? 60 : 75))
+    true
+// Nearest zone in the bias direction (★ first, then plain OB, then FVG): below price for buys, above for sells.
+nearZone(array<box> arr, bool isBull) =>
+    float bt = na
+    float bb = na
+    for z in arr
+        float t = z.get_top()
+        float b = z.get_bottom()
+        if isBull and b <= close and (na(bt) or t > bt)
+            bt := t
+            bb := b
+        if not isBull and t >= close and (na(bb) or b < bb)
+            bt := t
+            bb := b
+    [bt, bb]
+var table bn = table.new(position.top_center, 1, 1, border_width = 0)
+if barstate.islast
+    styleZones(bullOB, noMid, true, "OB", bullOB)
+    styleZones(bearOB, noMid, false, "OB", bearOB)
+    styleZones(bullFVG, bullMid, true, "FVG", bullOB)
+    styleZones(bearFVG, bearMid, false, "FVG", bearOB)
+    styleZones(bullRB, noMid, true, "RB", bullOB)
+    styleZones(bearRB, noMid, false, "RB", bearOB)
+    styleZones(bullIF, bullIFm, true, "IFVG", bullOB)
+    styleZones(bearIF, bearIFm, false, "IFVG", bearOB)
+    if cvBanner
+        bool up = bias == 1
+        [zT, zB] = nearZone(up ? bullOB : bearOB, up)
+        if na(zT)
+            [fT, fB] = nearZone(up ? bullFVG : bearFVG, up)
+            zT := fT
+            zB := fB
+        string zTxt = bias == 0 or na(zT) ? "" : "   |   " + (up ? "buy zone " : "sell zone ") + str.tostring(zB, format.mintick) + "–" + str.tostring(zT, format.mintick) + "  (" + str.tostring(up ? close - zT : zB - close, "#.#") + " pts away)"
+        string head = bias == 1 ? "▲ LONG BIAS: look for buys" : bias == -1 ? "▼ SHORT BIAS: look for sells" : "◆ MIXED: 4H and 15m disagree, wait"
+        bn.cell(0, 0, head + "   " + nmH + " " + trendTxt(hTrend) + "  " + nmM + " " + trendTxt(mTrend) + "  " + nmL + " " + trendTxt(lTrend) + zTxt, bgcolor = color.new(bias == 1 ? bullC : bias == -1 ? bearC : color.gray, 30), text_color = color.white, text_size = size.small)
 
 // ── Alerts ──────────────────────────────────────────────────────────────────
 alertcondition(bullConv > 0 or bearConv > 0, "New inverse FVG (IFVG)", "An FVG was closed through by the first candle to pass it: now an inverse FVG")
