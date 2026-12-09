@@ -13,6 +13,7 @@
 //  FVGs are drawn the moment candle 3 closes; min gap lowered to 0.1 × ATR so clear gaps after big candles are not skipped.
 //  OB = last down (up) candle before the turn, confirmed by the next candle closing the other way; zone = that candle's wick to wick.
 //  NEW: trend panel (bottom left): small mini charts of the 4H, 15m and chart timeframe with trend + last BOS / CHoCH; show all or one.
+//  NEW: HTF reversal points: thick lines where the 4H or daily trend flipped (CHoCH). Key-level labels sit above / below their line.
 //  Every statement is on ONE line (pastes without the CE10156 line-continuation error).
 //  Non-repainting: HTF values only update after the HTF candle closes.
 //  Vault note: FVGs tested ≈ coin flip on NQ; this is a context / marking tool, not a proven edge.
@@ -86,6 +87,14 @@ orC     = input.color(color.new(color.orange, 0), "Opening range colour", group 
 
 mergeHP = input.bool(true, "Hide FVGs / RBs sitting fully inside a ★ OB (already named in its tag)", group = "Zones")
 zExt = input.int(25, "Extend zones this many candles past the last candle", minval = 0, maxval = 400, group = "Zones")
+gV = "HTF reversal points (4H / daily trend flips)"
+revOn  = input.bool(true, "Show HTF reversal points", group = gV, tooltip = "When the 4H or daily trend flips (CHoCH), the swing low / high that started the new trend is marked with a thick line to the right.")
+rev4   = input.bool(true, "4H reversals", group = gV)
+revD   = input.bool(true, "Daily reversals", group = gV)
+revLenD = input.int(3, "Daily swing strength (days each side)", minval = 1, maxval = 10, group = gV)
+revN   = input.int(4, "How many to keep (newest)", minval = 1, maxval = 20, group = gV)
+revC4  = input.color(color.new(#4fc3f7, 0), "4H reversal colour", group = gV)
+revCD  = input.color(color.new(#ce93d8, 0), "Daily reversal colour", group = gV)
 gB = "Trend panel (mini charts)"
 pnOn   = input.bool(true, "Show trend panel", group = gB)
 pnMode = input.string("All side by side", "Show", options = ["All side by side", "4H only", "15m only", "Chart timeframe only"], group = gB, tooltip = "4H / 15m = the two structure timeframes set above. Header = trend and the last break (BOS or CHoCH).")
@@ -348,6 +357,25 @@ nmL = tfName(timeframe.period)
 hBrk = drawStruct(nmH, showH, hSH, hSL, hSHT, hSLT, hSHTy, hSLTy, hBC, hBK, hBL, hBF, hBT, colH, 2, line.style_solid, color.new(baseC, 0), color.black)
 mBrk = drawStruct(nmM, showM, mSH, mSL, mSHT, mSLT, mSHTy, mSLTy, mBC, mBK, mBL, mBF, mBT, colM, 1, line.style_solid, color.new(baseC, 65), color.white)
 lBrk = drawStruct("", showL, lSH, lSL, lSHT, lSLT, lSHTy, lSLTy, lBC, lBK, lBL, lBF, lBT, colL, 1, line.style_dotted, #00000000, colL)
+
+// ── HTF REVERSAL POINTS: where the 4H or daily trend flipped (CHoCH). Marks the swing that started the new trend. ──
+[dSH, dSL, dSHT, dSLT, dSHTy, dSLTy, dTrend, dBC, dBK, dBL, dBF, dBT, dBFI] = request.security(syminfo.tickerid, "D", structure(revLenD, 1), lookahead = barmerge.lookahead_on)
+var array<line>  revL = array.new<line>()
+var array<label> revB = array.new<label>()
+markRev(bool isNew, int bk, float sh, float sl, int shT, int slT, string nm, color c) =>
+    if revOn and isNew and math.abs(bk) == 2
+        bool up = bk > 0
+        float y = up ? sl : sh
+        int x = up ? slT : shT
+        if not na(y) and not na(x)
+            revL.push(line.new(x, y, time, y, xloc.bar_time, extend = extend.right, color = color.new(c, 25), width = 3))
+            revB.push(label.new(x, y, nm + (up ? " ▲ reversal low " : " ▼ reversal high ") + str.tostring(y, format.mintick), xloc.bar_time, style = up ? label.style_label_upper_left : label.style_label_lower_left, color = color.new(#000000, 30), textcolor = c, size = size.tiny))
+            if revL.size() > revN
+                revL.shift().delete()
+                revB.shift().delete()
+    true
+markRev(rev4 and hBrk, hBK, hSH, hSL, hSHT, hSLT, nmH, revC4)
+markRev(revD and dBC != dBC[1] and dBC > 0, dBK, dSH, dSL, dSHT, dSLT, "Daily", revCD)
 
 // ── HTF support / resistance memory (4H + 15m swing highs and lows) ─────────
 var array<float>  htfLv = array.new<float>()
@@ -618,7 +646,7 @@ keyLine(int x1, float y, string txt, color c, int w, string st) =>
                 merged := true
         if not merged
             keyL.push(line.new(x1, y, time, y, xloc.bar_time, extend = extend.right, color = c, width = w, style = st))
-            keyB.push(label.new(time + 4 * timeframe.in_seconds() * 1000, y, txt + " " + str.tostring(y, format.mintick), xloc.bar_time, style = label.style_label_left, color = #00000000, textcolor = c, size = size.tiny))
+            keyB.push(label.new(time + 4 * timeframe.in_seconds() * 1000, y, txt + " " + str.tostring(y, format.mintick), xloc.bar_time, style = str.contains(txt, "low") ? label.style_label_upper_left : label.style_label_lower_left, color = color.new(#000000, 30), textcolor = c, size = size.tiny))
     true
 if barstate.islast
     for l in keyL
