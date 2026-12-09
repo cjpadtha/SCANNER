@@ -7,7 +7,7 @@
 //  NEW: ★ HIGH-PROBABILITY order blocks = an OB with confluence: a 4H / 15m swing high or low (HTF support / resistance)
 //       inside or next to it, and/or a same-direction FVG, and/or a same-direction rejection block overlapping it.
 //       Yellow thick border + "★ HP" tag listing the reasons, an alert when it forms and when price first comes back to it.
-//  NEW: key levels: last 4H and 15m candle high / low (or rolling), today's high / low, yesterday's (optional), opening 15-minute range.
+//  NEW: key levels: 4H / 15m / 5m high / low (rolling by the clock, or last finished candle), today's high / low, yesterday's (optional), opening 15-minute range.
 //  CLEANER: shorter tags, FVGs as light fills, FVGs / RBs inside a ★ OB hidden, key levels at the same price merged into one label.
 //  NEW: inverse FVGs (IFVG): the first candle to get past an FVG closes through it -> box flips colour (▼/▲ IFVG). Already passed before -> removed + alert.
 //  FVGs are drawn the moment candle 3 closes; min gap lowered to 0.1 × ATR so clear gaps after big candles are not skipped.
@@ -72,8 +72,8 @@ fvgMidT = input.int(30, "FVG middle line transparency (100 = hidden)", minval = 
 fvgEnd  = input.string("A candle CLOSES through the far side", "FVG is removed when", options = ["A candle CLOSES through the far side", "A wick goes all the way through it"], group = gF, tooltip = "The FVG box never moves or shrinks: wicks into it leave it exactly where it formed.")
 
 gK = "Key levels (no confirmation needed)"
-showRec = input.bool(true, "Last 4H and 15m candle high / low", group = gK)
-recMode = input.string("Rolling (last 4 hours / last 15 minutes)", "…which high / low", options = ["Last completed candle", "Rolling (last 4 hours / last 15 minutes)"], group = gK, tooltip = "Last completed candle = the high and low of the most recent finished 4H (and 15m) candle. Rolling = the highest high and lowest low of the last 4 hours (and 15 minutes), updated every candle.")
+showRec = input.bool(true, "4H, 15m and 5m high / low", group = gK)
+recMode = input.string("Rolling: highest / lowest of the last 4 hours, 15 minutes, 5 minutes (by the clock)", "…which high / low", options = ["Rolling: highest / lowest of the last 4 hours, 15 minutes, 5 minutes (by the clock)", "Last finished 4H / 15m / 5m candle"], group = gK, tooltip = "Rolling = the highest high and lowest low of every candle in the last 4 hours / 15 minutes / 5 minutes of clock time, updated every candle (the line starts at the candle that made it). Last finished = the high and low of the most recent closed 4H / 15m / 5m candle. Turn extended hours ON for futures, or the last 4 hours can reach back into yesterday.")
 showDay = input.bool(true, "Today's high / low", group = gK)
 dayMode = input.string("Regular session (from 9:30 AM)", "…the day starts at", options = ["Regular session (from 9:30 AM)", "Futures day (from 6 PM)", "Midnight (New York)"], group = gK)
 showPD  = input.bool(false, "Yesterday's high / low (same day start)", group = gK)
@@ -577,12 +577,25 @@ else if orBar and not na(orH)
     orL := math.min(orL, low)
 [k4H, k4L, k4T] = request.security(syminfo.tickerid, tfH, [high[1], low[1], time[1]], lookahead = barmerge.lookahead_on)
 [k15H, k15L, k15T] = request.security(syminfo.tickerid, tfM, [high[1], low[1], time[1]], lookahead = barmerge.lookahead_on)
-int nBH = math.min(499, math.max(1, int(math.round(timeframe.in_seconds(tfH) / timeframe.in_seconds()))))
-int nBM = math.min(499, math.max(1, int(math.round(timeframe.in_seconds(tfM) / timeframe.in_seconds()))))
-float r4H = ta.highest(high, nBH)
-float r4L = ta.lowest(low, nBH)
-float r15H = ta.highest(high, nBM)
-float r15L = ta.lowest(low, nBM)
+[k5H, k5L, k5T] = request.security(syminfo.tickerid, "5", [high[1], low[1], time[1]], lookahead = barmerge.lookahead_on)
+// Rolling high / low by CLOCK time: every chart candle that opened in the last `mins` minutes (up to 499 candles back).
+// Returns the high, the low, and the time of the candle that made each one (so the line starts there).
+rollHL(int mins) =>
+    float hh = high
+    float lo = low
+    int hT = time
+    int lT = time
+    int t0 = time - mins * 60000
+    for i = 1 to 499
+        if na(time[i]) or time[i] < t0
+            break
+        if high[i] > hh
+            hh := high[i]
+            hT := time[i]
+        if low[i] < lo
+            lo := low[i]
+            lT := time[i]
+    [hh, lo, hT, lT]
 var array<line>  keyL = array.new<line>()
 var array<label> keyB = array.new<label>()
 var box orBox = na
@@ -606,12 +619,17 @@ if barstate.islast
     keyB.clear()
     box.delete(orBox)
     orBox := na
-    bool roll = recMode != "Last completed candle"
+    bool roll = recMode != "Last finished 4H / 15m / 5m candle"
     if showRec
-        keyLine(roll ? time[nBH - 1] : k4T, roll ? r4H : k4H, nmH + (roll ? " high" : " candle high"), keyC, 2, line.style_dashed)
-        keyLine(roll ? time[nBH - 1] : k4T, roll ? r4L : k4L, nmH + (roll ? " low" : " candle low"), keyC, 2, line.style_dashed)
-        keyLine(roll ? time[nBM - 1] : k15T, roll ? r15H : k15H, nmM + (roll ? " high" : " candle high"), color.new(keyC, 35), 1, line.style_dashed)
-        keyLine(roll ? time[nBM - 1] : k15T, roll ? r15L : k15L, nmM + (roll ? " low" : " candle low"), color.new(keyC, 35), 1, line.style_dashed)
+        [r4H, r4L, r4HT, r4LT] = rollHL(240)
+        [r15H, r15L, r15HT, r15LT] = rollHL(15)
+        [r5H, r5L, r5HT, r5LT] = rollHL(5)
+        keyLine(roll ? r4HT : k4T, roll ? r4H : k4H, roll ? "4H high" : nmH + " candle high", keyC, 2, line.style_dashed)
+        keyLine(roll ? r4LT : k4T, roll ? r4L : k4L, roll ? "4H low" : nmH + " candle low", keyC, 2, line.style_dashed)
+        keyLine(roll ? r15HT : k15T, roll ? r15H : k15H, roll ? "15m high" : nmM + " candle high", color.new(keyC, 35), 1, line.style_dashed)
+        keyLine(roll ? r15LT : k15T, roll ? r15L : k15L, roll ? "15m low" : nmM + " candle low", color.new(keyC, 35), 1, line.style_dashed)
+        keyLine(roll ? r5HT : k5T, roll ? r5H : k5H, roll ? "5m high" : "5m candle high", color.new(keyC, 55), 1, line.style_dotted)
+        keyLine(roll ? r5LT : k5T, roll ? r5L : k5L, roll ? "5m low" : "5m candle low", color.new(keyC, 55), 1, line.style_dotted)
     if showDay
         keyLine(dT, dH, "Day high", keyC, 2, line.style_solid)
         keyLine(dT, dL, "Day low", keyC, 2, line.style_solid)
