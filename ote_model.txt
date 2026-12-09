@@ -1,139 +1,759 @@
 //@version=6
 // ─────────────────────────────────────────────────────────────────────────────
-//  OTE + Structure Model (Cole, built by Claude 2026-12-08). Put it on a 1-minute NQ / MNQ chart.
-//  Long (short = mirror):
-//   1. 4H trend up AND 15m trend up (trend = direction of the last close beyond a 5-candle swing; HTF only counts closed candles).
-//   2. The 1m chart breaks a swing high (BOS / CHoCH) between 9:35 and 15:00 New York.
-//   3. Leg = lowest low between the broken swing high and the break -> highest high since (keeps updating until filled).
-//   4. Limit buy at the 70.5% retracement (OTE zone 62–79% is shaded). Optional: needs a bullish FVG in the leg and/or the order block inside the zone, and/or SMT vs ES.
-//      Order block = the last down (up) candle before the turn, next candle closes the other way; zone = that candle's wick to wick.
-//   5. Cancelled if not filled in 60 candles, after 15:30, if the 1m breaks the other way. Stop = leg low − 2 pts. Target = leg high / −27% extension / 2R.
-//   6. One trade a day (first fill). Flat at 15:55.
-//  ⚠ Vault backtest 2023-01 → 2026-11 (Research/2026-12-08 OTE + FVG-OB + 3-timeframe structure model): no edge, −0.11 to +0.03R per trade
-//    across 21 variants, none positive in all 3 periods. Use it to study / mark setups, NOT as a proven model. ★ MAIN is unchanged.
+//  MTF Market Structure + Order Blocks / Rejection Blocks / FVGs (Cole, updated 2026-12-08 by Claude)
+//  • 4H, 15m and chart-timeframe (use a 1–5m chart) swing highs / lows, HH / HL / LH / LL, BOS and CHoCH
+//  • Order blocks, rejection blocks and fair value gaps on the chart timeframe
+//  NEW: every zone is coloured bullish (green, ▲ Bull) or bearish (red, ▼ Bear).
+//  NEW: ★ HIGH-PROBABILITY order blocks = an OB with confluence: a 4H / 15m swing high or low (HTF support / resistance)
+//       inside or next to it, and/or a same-direction FVG, and/or a same-direction rejection block overlapping it.
+//       Yellow thick border + "★ HP" tag listing the reasons, an alert when it forms and when price first comes back to it.
+//  NEW: key levels: 4H / 15m / extra TF (default 1H) high / low (rolling by the clock, or last finished candle), today's high / low, yesterday's (optional), opening 15-minute range.
+//  CLEANER: shorter tags, FVGs as light fills, FVGs / RBs inside a ★ OB hidden, key levels at the same price merged into one label.
+//  NEW: inverse FVGs (IFVG): the first candle to get past an FVG closes through it -> box flips colour (▼/▲ IFVG). Already passed before -> removed + alert.
+//  FVGs are drawn the moment candle 3 closes; min gap lowered to 0.1 × ATR so clear gaps after big candles are not skipped.
+//  OB = last down (up) candle before the turn, confirmed by the next candle closing the other way; zone = that candle's wick to wick.
+//  NEW: trend panel (bottom left): small mini charts of the 4H, 15m and chart timeframe with trend + last BOS / CHoCH; show all or one.
+//  NEW: HTF reversal points: thick lines where the 4H or daily trend flipped (CHoCH). Key-level labels sit above / below their line.
+//  ═══ OTE MODEL (built on everything below) ═══
+//  Long (short = mirror): 4H + 15m trend up (filter adjustable) -> 1m bullish BOS / CHoCH inside the session window -> leg = lowest low between the
+//  broken swing and the break up to the highest high since -> limit at 70.5% (OTE 62–79% shaded, fib 0 / 0.5 / 0.62 / 0.705 / 0.79 / 1 / −0.27 drawn).
+//  Optional: FVG and/or order block inside the OTE zone, SMT vs ES. Stop = leg low − 2. Target = leg high / −27% / 2R. Cancel: 60 candles, 15:30, opposite break.
+//  ⚠ Vault backtest 2023-01 → 2026-11: no edge (−0.11 to +0.03R per trade, 21 variants). Study tool, not a proven model. ★ MAIN unchanged.
 //  Every statement is on ONE line (pastes without the CE10156 line-continuation error).
+//  Non-repainting: HTF values only update after the HTF candle closes.
+//  Vault note: FVGs tested ≈ coin flip on NQ; this is a context / marking tool, not a proven edge.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("OTE + Structure Model", shorttitle = "OTE Model", overlay = true, max_boxes_count = 200, max_lines_count = 300, max_labels_count = 300, max_bars_back = 500)
+indicator("OTE Model + MTF SMC", shorttitle = "OTE SMC", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500, max_bars_back = 500)
 
-gS = "Structure"
-tfH    = input.timeframe("240", "Higher timeframe 1", group = gS)
-tfM    = input.timeframe("15", "Higher timeframe 2", group = gS)
-len    = input.int(5, "Swing strength (candles each side)", minval = 1, group = gS)
-needH  = input.bool(true, "Needs higher timeframe 1 trend to agree", group = gS)
-needM  = input.bool(true, "Needs higher timeframe 2 trend to agree", group = gS)
+// ── Inputs ───────────────────────────────────────────────────────────────────
+gC = "Style"
+baseC   = input.color(color.white, "Structure colour", group = gC)
+bullC   = input.color(color.new(#26a69a, 0), "Bullish zones colour", group = gC)
+bearC   = input.color(color.new(#ef5350, 0), "Bearish zones colour", group = gC)
+maxBrk  = input.int(3, "BOS / CHoCH shown per timeframe", minval = 1, maxval = 20, group = gC)
+showSwingLbl = input.bool(false, "Label swings (HH / HL / LH / LL)", group = gC)
+showBreaks   = input.bool(true, "Mark BOS / CHoCH", group = gC)
+showTable    = input.bool(true, "Show trend table", group = gC)
 
-gE = "Entry"
-fillLv = input.float(0.705, "Limit at retracement", minval = 0.5, maxval = 0.9, step = 0.005, group = gE)
-zLo    = input.float(0.62, "OTE zone from", step = 0.01, group = gE)
-zHi    = input.float(0.79, "OTE zone to", step = 0.01, group = gE)
-needF  = input.bool(false, "Needs a same-direction FVG in the leg overlapping the OTE zone", group = gE)
-needO  = input.bool(false, "Needs the break's order block overlapping the OTE zone", group = gE)
-fvgAtr = input.float(0.1, "FVG min gap (× ATR 14)", minval = 0, step = 0.05, group = gE)
-waitN  = input.int(60, "Cancel if not filled within (candles)", minval = 1, group = gE)
-buf    = input.float(2.0, "Stop beyond the leg (points)", minval = 0, step = 0.25, group = gE)
-minRisk = input.float(4.0, "Skip if stop is smaller than (points)", minval = 0, step = 0.5, group = gE)
-oneDay = input.bool(true, "One trade a day", group = gE)
-tgtMode = input.string("Leg high / low", "Target", options = ["Leg high / low", "-27% extension", "2R"], group = gE)
+gH = "4H structure"
+showH = input.bool(true, "Show", group = gH)
+tfH   = input.timeframe("240", "Timeframe", group = gH)
+lenH  = input.int(5, "Swing strength (candles each side)", minval = 1, group = gH)
 
-gT = "SMT (NQ vs ES)"
-needSMT = input.bool(false, "Needs SMT divergence at the leg extreme", group = gT)
-smtSym  = input.symbol("CME_MINI:ES1!", "Compare with", group = gT)
+gM = "15m structure"
+showM = input.bool(true, "Show", group = gM)
+tfM   = input.timeframe("15", "Timeframe", group = gM)
+lenM  = input.int(5, "Swing strength (candles each side)", minval = 1, group = gM)
 
-gV = "Style"
-longC  = input.color(color.new(#26a69a, 0), "Long colour", group = gV)
-shortC = input.color(color.new(#ef5350, 0), "Short colour", group = gV)
-showStats = input.bool(true, "Show results table", group = gV)
-ext = input.int(25, "Extend zone / trade lines this many candles past the last candle", minval = 0, maxval = 400, group = gV)
+gL = "Chart timeframe structure (put chart on 1–5m)"
+showL = input.bool(true, "Show", group = gL)
+lenL  = input.int(5, "Swing strength (candles each side)", minval = 1, group = gL)
 
-// ── Higher-timeframe trend (same rules as MTF SMC) ──
-trendOf(int n) =>
-    var float sh = na
-    var float sl = na
-    var bool shB = true
-    var bool slB = true
-    var int t = 0
-    ph = ta.pivothigh(high, n, n)
-    pl = ta.pivotlow(low, n, n)
+gO = "Order blocks (chart TF) — solid fill"
+showOB = input.bool(true, "Show", group = gO)
+obMax  = input.int(2, "Max active per side", minval = 1, maxval = 20, group = gO)
+obConf = input.string("Next candle closes beyond the OB candle's close", "Reversal candle (the one right after the OB candle)", options = ["Next candle closes beyond the OB candle's close", "Next candle closes beyond the OB candle's open (body)", "Next candle closes beyond the OB candle's wick (full engulf)"], group = gO, tooltip = "Bullish OB = the last DOWN candle before price turns up; the next candle must be an UP candle that closes this far. Bearish = mirror. The zone is that candle's wick to wick (high to low).")
+
+gP = "★ High-probability order blocks"
+hpOn    = input.bool(true, "Mark high-probability OBs", group = gP)
+onlyHP  = input.bool(false, "Hide order blocks that are NOT high-probability", group = gP)
+hpMin   = input.int(1, "Confluences needed (1–3)", minval = 1, maxval = 3, group = gP, tooltip = "1 = any one of the ticked confluences below. 2 or 3 = stricter (fewer, cleaner OBs).")
+useSR   = input.bool(true, "Confluence: 4H / 15m swing high or low (HTF support / resistance) at the OB", group = gP)
+useFVG  = input.bool(true, "Confluence: same-direction FVG overlapping or touching the OB", group = gP)
+useRB   = input.bool(true, "Confluence: same-direction rejection block overlapping or touching the OB", group = gP)
+hpTol   = input.float(0.25, "Counts as 'at the OB' if within (× ATR 14)", minval = 0, step = 0.05, group = gP)
+hpKeep  = input.int(5, "HTF swing levels remembered per side and timeframe", minval = 1, maxval = 20, group = gP)
+hpCol   = input.color(color.new(color.yellow, 0), "High-probability border colour", group = gP)
+
+gR = "Rejection blocks (chart TF) — dotted border"
+showRB = input.bool(true, "Show", group = gR)
+rbPct  = input.float(60, "Min wick size (% of candle range)", minval = 10, maxval = 95, group = gR)
+rbMax  = input.int(2, "Max active per side", minval = 1, maxval = 20, group = gR)
+
+gF = "Fair value gaps (chart TF) — dashed border"
+showFVG = input.bool(true, "Show", group = gF)
+fvgAtr  = input.float(0.1, "Min gap size (× ATR 14)", minval = 0, step = 0.05, group = gF, tooltip = "0 = every gap. Was 0.5, which skipped clear gaps after big candles (big candles push ATR up).")
+ifvgOn  = input.bool(true, "Turn an FVG into an inverse FVG (IFVG) when the FIRST candle to get past it closes through it", group = gF, tooltip = "If an earlier candle already wicked or closed past the far side, it does NOT become an IFVG: it is removed and an alert fires. An IFVG is removed when a candle closes back through it.")
+fvgMax  = input.int(2, "Max active per side", minval = 1, maxval = 30, group = gF)
+fvgMidT = input.int(30, "FVG middle line transparency (100 = hidden)", minval = 0, maxval = 100, group = gF)
+fvgEnd  = input.string("A candle CLOSES through the far side", "FVG is removed when", options = ["A candle CLOSES through the far side", "A wick goes all the way through it"], group = gF, tooltip = "The FVG box never moves or shrinks: wicks into it leave it exactly where it formed.")
+
+gK = "Key levels (no confirmation needed)"
+showRec = input.bool(true, "4H, 15m and extra timeframe high / low", group = gK)
+tfX     = input.timeframe("60", "Extra high / low timeframe", group = gK, tooltip = "1H splits 15m → 1H → 4H evenly. 2H also works; 6H mostly repeats the 4H and day levels.")
+recMode = input.string("Rolling: highest / lowest of the last 4H / 15m / extra timeframe (by the clock)", "…which high / low", options = ["Rolling: highest / lowest of the last 4H / 15m / extra timeframe (by the clock)", "Last finished 4H / 15m / extra timeframe candle"], group = gK, tooltip = "Rolling = the highest high and lowest low of every candle in the last 4 hours / 15 minutes / extra timeframe of clock time, updated every candle (the line starts at the candle that made it). Last finished = the high and low of the most recent closed 4H / 15m / extra timeframe candle. Turn extended hours ON for futures, or the last 4 hours can reach back into yesterday.")
+showDay = input.bool(true, "Today's high / low", group = gK)
+dayMode = input.string("Regular session (from 9:30 AM)", "…the day starts at", options = ["Regular session (from 9:30 AM)", "Futures day (from 6 PM)", "Midnight (New York)"], group = gK)
+showPD  = input.bool(false, "Yesterday's high / low (same day start)", group = gK)
+showOR  = input.bool(true, "Opening 15-minute range (9:30–9:45 New York)", group = gK)
+orFill  = input.bool(true, "…shade the opening range", group = gK)
+keyC    = input.color(color.new(color.white, 0), "Day / 4H / 15m level colour", group = gK)
+orC     = input.color(color.new(color.orange, 0), "Opening range colour", group = gK)
+
+mergeHP = input.bool(true, "Hide FVGs / RBs sitting fully inside a ★ OB (already named in its tag)", group = "Zones")
+zExt = input.int(25, "Extend zones this many candles past the last candle", minval = 0, maxval = 400, group = "Zones")
+gQ = "OTE model"
+qOn    = input.bool(true, "OTE model on", group = gQ)
+qTrend = input.string("4H and 15m agree", "Trend filter", options = ["4H and 15m agree", "15m agrees", "No trend filter"], group = gQ)
+qSess  = input.session("0935-1500", "New setups between (New York)", group = gQ)
+qMax   = input.int(2, "Max trades a day", minval = 1, maxval = 10, group = gQ, tooltip = "The vault goal is 1 a day for the Combine. Raise it to see more setups.")
+qFill  = input.float(0.705, "Limit at retracement", minval = 0.5, maxval = 0.9, step = 0.005, group = gQ)
+qNeedF = input.bool(false, "Needs an FVG from the leg inside the OTE zone", group = gQ)
+qNeedO = input.bool(false, "Needs the order block inside the OTE zone", group = gQ)
+qSMT   = input.bool(false, "Needs SMT vs", inline = "smt", group = gQ)
+qSym   = input.symbol("CME_MINI:ES1!", "", inline = "smt", group = gQ)
+qWait  = input.int(60, "Cancel if not filled within (candles)", minval = 1, group = gQ)
+qBuf   = input.float(2.0, "Stop beyond the leg (points)", minval = 0, step = 0.25, group = gQ)
+qMinR  = input.float(4.0, "Skip if the stop is smaller than (points)", minval = 0, step = 0.5, group = gQ)
+qTgt   = input.string("Leg high / low", "Target", options = ["Leg high / low", "-27% extension", "2R"], group = gQ)
+qFib   = input.bool(true, "Draw the leg's fib levels", group = gQ)
+qStats = input.bool(true, "Results table (top right)", group = gQ)
+gV = "HTF reversal points (4H / daily trend flips)"
+revOn  = input.bool(true, "Show HTF reversal points", group = gV, tooltip = "When the 4H or daily trend flips (CHoCH), the swing low / high that started the new trend is marked with a thick line to the right.")
+rev4   = input.bool(true, "4H reversals", group = gV)
+revD   = input.bool(true, "Daily reversals", group = gV)
+revLenD = input.int(3, "Daily swing strength (days each side)", minval = 1, maxval = 10, group = gV)
+revN   = input.int(4, "How many to keep (newest)", minval = 1, maxval = 20, group = gV)
+revC4  = input.color(color.new(#4fc3f7, 0), "4H reversal colour", group = gV)
+revCD  = input.color(color.new(#ce93d8, 0), "Daily reversal colour", group = gV)
+gB = "Trend panel (mini charts)"
+pnOn   = input.bool(true, "Show trend panel", group = gB)
+pnMode = input.string("All side by side", "Show", options = ["All side by side", "4H only", "15m only", "Chart timeframe only"], group = gB, tooltip = "4H / 15m = the two structure timeframes set above. Header = trend and the last break (BOS or CHoCH).")
+pnPos  = input.string("Bottom left", "Corner", options = ["Bottom left", "Bottom right", "Top left", "Top right"], group = gB)
+pnN    = input.int(16, "Candles per mini chart", minval = 6, maxval = 30, group = gB)
+pnR    = input.int(8, "Mini chart height (rows)", minval = 4, maxval = 16, group = gB)
+pnW    = input.float(0.25, "Cell width (% of chart)", minval = 0.05, maxval = 2, step = 0.05, group = gB)
+pnH    = input.float(0.6, "Cell height (% of chart)", minval = 0.1, maxval = 3, step = 0.1, group = gB)
+keepBroken = input.bool(false, "Keep broken / filled zones on chart (faded)", group = "Zones")
+
+// one colour, different strength per timeframe
+colH = color.new(baseC, 0)
+colM = color.new(baseC, 30)
+colL = color.new(baseC, 60)
+
+// ── Helpers ──────────────────────────────────────────────────────────────────
+tfName(string tf) =>
+    s = timeframe.in_seconds(tf)
+    s >= 86400 ? str.tostring(math.round(s / 86400)) + "D" : s >= 3600 ? str.tostring(math.round(s / 3600)) + "H" : str.tostring(math.round(s / 60)) + "m"
+
+// Market structure engine.
+// Swing high/low = pivot with `len` lower highs / higher lows on each side.
+// BOS   = candle CLOSES beyond the last swing in the direction of the trend.
+// CHoCH = first close beyond the last swing AGAINST the current trend (trend flips).
+// `off` = 1 when called through request.security (non-repainting), 0 on the chart TF.
+structure(int len, int off) =>
+    var float sh       = na
+    var float sl       = na
+    var int   shT      = na
+    var int   slT      = na
+    var int   shI      = na
+    var int   slI      = na
+    var int   shTy     = 0
+    var int   slTy     = 0
+    var bool  shBroken = false
+    var bool  slBroken = false
+    var int   trend    = 0
+    var int   bc       = 0
+    var int   bk       = 0
+    var float bl       = na
+    var int   bf       = na
+    var int   bt       = na
+    var int   bfi      = na
+    ph = ta.pivothigh(high, len, len)
+    pl = ta.pivotlow(low, len, len)
     if not na(ph)
-        sh := ph
-        shB := false
+        shTy     := na(sh) ? 0 : ph > sh ? 1 : -1
+        sh       := ph
+        shT      := time[len]
+        shI      := bar_index - len
+        shBroken := false
     if not na(pl)
-        sl := pl
-        slB := false
-    if not na(sh) and not shB and close > sh
-        shB := true
-        t := 1
-    if not na(sl) and not slB and close < sl
-        slB := true
-        t := -1
-    t
-tH = request.security(syminfo.tickerid, tfH, trendOf(len)[1], lookahead = barmerge.lookahead_on)
-tM = request.security(syminfo.tickerid, tfM, trendOf(len)[1], lookahead = barmerge.lookahead_on)
-[esH, esL] = request.security(smtSym, timeframe.period, [high, low])
+        slTy     := na(sl) ? 0 : pl > sl ? 1 : -1
+        sl       := pl
+        slT      := time[len]
+        slI      := bar_index - len
+        slBroken := false
+    if not na(sh) and not shBroken and close > sh
+        shBroken := true
+        bk       := trend == -1 ? 2 : 1
+        trend    := 1
+        bc       += 1
+        bl       := sh
+        bf       := shT
+        bt       := time
+        bfi      := shI
+    if not na(sl) and not slBroken and close < sl
+        slBroken := true
+        bk       := trend == 1 ? -2 : -1
+        trend    := -1
+        bc       += 1
+        bl       := sl
+        bf       := slT
+        bt       := time
+        bfi      := slI
+    [sh[off], sl[off], shT[off], slT[off], shTy[off], slTy[off], trend[off], bc[off], bk[off], bl[off], bf[off], bt[off], bfi[off]]
 
-// ── Chart-timeframe structure: break bar + index of the broken swing ──
-var float sh = na
-var float sl = na
-var int shI = na
-var int slI = na
-var bool shB = true
-var bool slB = true
-ph = ta.pivothigh(high, len, len)
-pl = ta.pivotlow(low, len, len)
-if not na(ph)
-    sh := ph
-    shI := bar_index - len
-    shB := false
-if not na(pl)
-    sl := pl
-    slI := bar_index - len
-    slB := false
-int brk = 0
-int bfi = na
-if not na(sh) and not shB and close > sh
-    shB := true
-    brk := 1
-    bfi := shI
-if not na(sl) and not slB and close < sl
-    slB := true
-    brk := -1
-    bfi := slI
+// Draws the live swing high / low, optional swing labels and the last few BOS / CHoCH.
+drawStruct(string nm, bool show, float sh, float sl, int shT, int slT, int shTy, int slTy, int bc, int bk, float bl, int bf, int bt, color c, int w, string st, color tagBg, color tagTx) =>
+    var line  hiLn = na
+    var line  loLn = na
+    var label hiLb = na
+    var label loLb = na
+    var array<line>  brkLn = array.new<line>()
+    var array<label> brkLb = array.new<label>()
+    var array<label> swLb  = array.new<label>()
+    pre    = nm == "" ? "" : nm + " "
+    newHi  = not na(shT) and shT != shT[1]
+    newLo  = not na(slT) and slT != slT[1]
+    newBrk = bc != bc[1] and bc > 0
+    if show
+        hiTxt = shTy == 1 ? "HH" : shTy == -1 ? "LH" : "H"
+        loTxt = slTy == 1 ? "HL" : slTy == -1 ? "LL" : "L"
+        if newHi
+            line.delete(hiLn)
+            if showSwingLbl and not na(hiLb)
+                swLb.push(hiLb)
+            else
+                label.delete(hiLb)
+            hiLn := line.new(shT, sh, time, sh, xloc.bar_time, color = c, width = w, style = st)
+            hiLb := label.new(shT, sh, pre + hiTxt, xloc.bar_time, style = label.style_label_down, color = tagBg, textcolor = tagTx, size = size.tiny)
+        if newLo
+            line.delete(loLn)
+            if showSwingLbl and not na(loLb)
+                swLb.push(loLb)
+            else
+                label.delete(loLb)
+            loLn := line.new(slT, sl, time, sl, xloc.bar_time, color = c, width = w, style = st)
+            loLb := label.new(slT, sl, pre + loTxt, xloc.bar_time, style = label.style_label_up, color = tagBg, textcolor = tagTx, size = size.tiny)
+        if swLb.size() > 6
+            label.delete(swLb.shift())
+        if newBrk
+            isBull = bk > 0
+            line.delete(isBull ? hiLn : loLn)
+            if showSwingLbl
+                swLb.push(isBull ? hiLb : loLb)
+            else
+                label.delete(isBull ? hiLb : loLb)
+            if isBull
+                hiLn := na
+                hiLb := na
+            else
+                loLn := na
+                loLb := na
+            if showBreaks
+                isCh = math.abs(bk) == 2
+                brkLn.push(line.new(bf, bl, bt, bl, xloc.bar_time, color = c, width = isCh ? w : 1, style = isCh ? line.style_solid : line.style_dashed))
+                brkLb.push(label.new(bt, bl, pre + (isCh ? "CHoCH" : "BOS"), xloc.bar_time, style = isBull ? label.style_label_down : label.style_label_up, color = tagBg, textcolor = tagTx, size = size.tiny))
+                if brkLn.size() > maxBrk
+                    line.delete(brkLn.shift())
+                    label.delete(brkLb.shift())
+        if not na(hiLn)
+            hiLn.set_x2(time)
+        if not na(loLn)
+            loLn.set_x2(time)
+    newBrk
+
+// Zone bookkeeping: extend active zones, retire broken / filled ones.
+manageZones(array<box> arr, bool isBull, bool shrink, bool closeBreak, array<line> mids) =>
+    if arr.size() > 0
+        for i = arr.size() - 1 to 0
+            b   = arr.get(i)
+            top = b.get_top()
+            bot = b.get_bottom()
+            done = barstate.isconfirmed and (isBull ? (closeBreak ? close < bot : low <= bot) : (closeBreak ? close > top : high >= top))
+            b.set_right(done ? bar_index : bar_index + zExt)
+            if mids.size() > i
+                mids.get(i).set_x2(done ? bar_index : bar_index + zExt)
+            if done
+                arr.remove(i)
+                if mids.size() > i
+                    ml = mids.remove(i)
+                    if keepBroken
+                        ml.set_color(color.new(color.gray, 85))
+                    else
+                        ml.delete()
+                if keepBroken
+                    b.set_bgcolor(color.new(color.gray, 95))
+                    b.set_border_color(color.new(color.gray, 85))
+                    b.set_text_color(color.new(color.gray, 70))
+                else
+                    b.delete()
+            if not done and shrink
+                if isBull and low < top
+                    b.set_top(low)
+                if not isBull and high > bot
+                    b.set_bottom(high)
+
+pushCap(array<box> arr, box b, int cap) =>
+    arr.push(b)
+    if arr.size() > cap
+        old = arr.shift()
+        old.delete()
+    true
+
+
+// OB  = solid fill (green bull / red bear), no outline  →  ★ HP OB = brighter fill + thick yellow border
+// RB  = light fill + dotted outline in the zone's colour
+// FVG = hollow, dashed outline in the zone's colour
+// Text at the left, on the candle that created the zone: "▲ Bull OB", "▼ Bear FVG", …
+newZone(int left, float top, float bot, string kind, bool isBull) =>
+    zc  = isBull ? bullC : bearC
+    hid = kind == "OB" and hpOn and onlyHP
+    bg  = hid ? color.new(zc, 100) : kind == "OB" ? color.new(zc, 82) : kind == "RB" ? color.new(zc, 92) : color.new(zc, 90)
+    bcl = hid ? color.new(zc, 100) : kind == "RB" ? color.new(zc, 45) : color.new(zc, 100)
+    bs  = kind == "RB" ? line.style_dotted : line.style_dashed
+    txt = hid ? "" : (isBull ? "▲ " : "▼ ") + kind
+    box.new(left, top, bar_index + zExt, bot, border_color = bcl, border_style = bs, border_width = 1, bgcolor = bg, text = txt, text_size = size.tiny, text_color = color.new(zc, 10), text_halign = text.align_left, text_valign = text.align_center)
+
+// FVG with its middle line (50% level); the line is kept in a list parallel to the boxes
+pushFVG(array<box> arr, array<line> mids, array<bool> pier, int left, float top, float bot, bool isBull, int cap) =>
+    arr.push(newZone(left, top, bot, "FVG", isBull))
+    pier.push(false)
+    mids.push(line.new(left, (top + bot) / 2, bar_index + zExt, (top + bot) / 2, color = color.new(isBull ? bullC : bearC, fvgMidT), style = line.style_dotted, width = 1))
+    if arr.size() > cap
+        arr.shift().delete()
+        mids.shift().delete()
+        pier.shift()
+    true
+// FVG bookkeeping (closed candles only). Far side = bottom of a bullish FVG / top of a bearish one.
+// First candle to get past the far side CLOSES through it -> the box flips into an inverse FVG (IFVG, opposite colour, kept as support / resistance).
+// If an earlier candle already wicked past the far side -> no IFVG: the FVG is removed and an alert fires.
+manageFVG(array<box> arr, array<line> mids, array<bool> pier, bool isBull, array<box> ifArr, array<line> ifMids, bool closeMode) =>
+    int conv = 0
+    int brk = 0
+    if arr.size() > 0
+        for i = arr.size() - 1 to 0
+            b = arr.get(i)
+            top = b.get_top()
+            bot = b.get_bottom()
+            b.set_right(bar_index + zExt)
+            mids.get(i).set_x2(bar_index + zExt)
+            if barstate.isconfirmed
+                bool wickThru = isBull ? low < bot : high > top
+                bool closeThru = isBull ? close < bot : close > top
+                if closeMode ? closeThru : wickThru
+                    bool first = not pier.get(i)
+                    arr.remove(i)
+                    ml = mids.remove(i)
+                    pier.remove(i)
+                    if closeMode and first and ifvgOn
+                        color nc = isBull ? bearC : bullC
+                        b.set_bgcolor(color.new(nc, 86))
+                        b.set_border_color(color.new(nc, 40))
+                        b.set_border_style(line.style_solid)
+                        b.set_text((isBull ? "▼ " : "▲ ") + "IFVG")
+                        b.set_text_color(color.new(nc, 10))
+                        ml.set_color(color.new(nc, fvgMidT))
+                        ifArr.push(b)
+                        ifMids.push(ml)
+                        if ifArr.size() > fvgMax
+                            ifArr.shift().delete()
+                            ifMids.shift().delete()
+                        conv += 1
+                    else
+                        brk += 1
+                        if keepBroken
+                            b.set_right(bar_index)
+                            ml.set_x2(bar_index)
+                            b.set_bgcolor(color.new(color.gray, 95))
+                            b.set_border_color(color.new(color.gray, 85))
+                            b.set_text_color(color.new(color.gray, 70))
+                            ml.set_color(color.new(color.gray, 85))
+                        else
+                            b.delete()
+                            ml.delete()
+                else if wickThru
+                    pier.set(i, true)
+    [conv, brk]
+
+// ── Market structure: 4H / 15m (non-repainting) / chart TF ──────────────────
+[hSH, hSL, hSHT, hSLT, hSHTy, hSLTy, hTrend, hBC, hBK, hBL, hBF, hBT, hBFI] = request.security(syminfo.tickerid, tfH, structure(lenH, 1), lookahead = barmerge.lookahead_on)
+[mSH, mSL, mSHT, mSLT, mSHTy, mSLTy, mTrend, mBC, mBK, mBL, mBF, mBT, mBFI] = request.security(syminfo.tickerid, tfM, structure(lenM, 1), lookahead = barmerge.lookahead_on)
+[lSH, lSL, lSHT, lSLT, lSHTy, lSLTy, lTrend, lBC, lBK, lBL, lBF, lBT, lBFI] = structure(lenL, 0)
+
+nmH = tfName(tfH)
+nmM = tfName(tfM)
+nmL = tfName(timeframe.period)
+
+hBrk = drawStruct(nmH, showH, hSH, hSL, hSHT, hSLT, hSHTy, hSLTy, hBC, hBK, hBL, hBF, hBT, colH, 2, line.style_solid, color.new(baseC, 0), color.black)
+mBrk = drawStruct(nmM, showM, mSH, mSL, mSHT, mSLT, mSHTy, mSLTy, mBC, mBK, mBL, mBF, mBT, colM, 1, line.style_solid, color.new(baseC, 65), color.white)
+lBrk = drawStruct("", showL, lSH, lSL, lSHT, lSLT, lSHTy, lSLTy, lBC, lBK, lBL, lBF, lBT, colL, 1, line.style_dotted, #00000000, colL)
+
+// ── HTF REVERSAL POINTS: where the 4H or daily trend flipped (CHoCH). Marks the swing that started the new trend. ──
+[dSH, dSL, dSHT, dSLT, dSHTy, dSLTy, dTrend, dBC, dBK, dBL, dBF, dBT, dBFI] = request.security(syminfo.tickerid, "D", structure(revLenD, 1), lookahead = barmerge.lookahead_on)
+var array<line>  revL = array.new<line>()
+var array<label> revB = array.new<label>()
+markRev(bool isNew, int bk, float sh, float sl, int shT, int slT, string nm, color c) =>
+    if revOn and isNew and math.abs(bk) == 2
+        bool up = bk > 0
+        float y = up ? sl : sh
+        int x = up ? slT : shT
+        if not na(y) and not na(x)
+            revL.push(line.new(x, y, time, y, xloc.bar_time, extend = extend.right, color = color.new(c, 25), width = 3))
+            revB.push(label.new(x, y, nm + (up ? " ▲ reversal low " : " ▼ reversal high ") + str.tostring(y, format.mintick), xloc.bar_time, style = up ? label.style_label_upper_left : label.style_label_lower_left, color = color.new(#000000, 30), textcolor = c, size = size.tiny))
+            if revL.size() > revN
+                revL.shift().delete()
+                revB.shift().delete()
+    true
+markRev(rev4 and hBrk, hBK, hSH, hSL, hSHT, hSLT, nmH, revC4)
+markRev(revD and dBC != dBC[1] and dBC > 0, dBK, dSH, dSL, dSHT, dSLT, "Daily", revCD)
+
+// ── HTF support / resistance memory (4H + 15m swing highs and lows) ─────────
+var array<float>  htfLv = array.new<float>()
+var array<string> htfNm = array.new<string>()
+addLv(float p, string nm) =>
+    if not na(p)
+        htfLv.push(p)
+        htfNm.push(nm)
+        if htfLv.size() > hpKeep * 4
+            htfLv.shift()
+            htfNm.shift()
+    true
+if not na(hSHT) and hSHT != hSHT[1]
+    addLv(hSH, nmH)
+if not na(hSLT) and hSLT != hSLT[1]
+    addLv(hSL, nmH)
+if not na(mSHT) and mSHT != mSHT[1]
+    addLv(mSH, nmM)
+if not na(mSLT) and mSLT != mSLT[1]
+    addLv(mSL, nmM)
+
+// ── Zones ───────────────────────────────────────────────────────────────────
+var array<box> bullOB  = array.new<box>()
+var array<box> bearOB  = array.new<box>()
+var array<box> bullRB  = array.new<box>()
+var array<box> bearRB  = array.new<box>()
+var array<box> bullFVG = array.new<box>()
+var array<box> bearFVG = array.new<box>()
+var array<line> bullMid = array.new<line>()
+var array<line> bearMid = array.new<line>()
+var array<line> noMid   = array.new<line>()
+var array<bool> bullPier = array.new<bool>()
+var array<bool> bearPier = array.new<bool>()
+var array<box>  bullIF   = array.new<box>()
+var array<box>  bearIF   = array.new<box>()
+var array<line> bullIFm  = array.new<line>()
+var array<line> bearIFm  = array.new<line>()
+
+manageZones(bullOB,  true,  false, true, noMid)
+manageZones(bearOB,  false, false, true, noMid)
+manageZones(bullRB,  true,  false, true, noMid)
+manageZones(bearRB,  false, false, true, noMid)
+manageZones(bullIF,  true,  false, true, bullIFm)
+manageZones(bearIF,  false, false, true, bearIFm)
+[bullConv, bullBrk] = manageFVG(bullFVG, bullMid, bullPier, true, bearIF, bearIFm, fvgEnd == "A candle CLOSES through the far side")
+[bearConv, bearBrk] = manageFVG(bearFVG, bearMid, bearPier, false, bullIF, bullIFm, fvgEnd == "A candle CLOSES through the far side")
+if bullConv > 0
+    alert("Bullish FVG closed through by the first candle to pass it: now a BEARISH inverse FVG (resistance) · " + syminfo.ticker, alert.freq_once_per_bar_close)
+if bearConv > 0
+    alert("Bearish FVG closed through by the first candle to pass it: now a BULLISH inverse FVG (support) · " + syminfo.ticker, alert.freq_once_per_bar_close)
+if bullBrk > 0 or bearBrk > 0
+    alert((bullBrk > 0 ? "Bullish" : "Bearish") + " FVG closed through, NOT an IFVG (price had already been past it) · " + syminfo.ticker, alert.freq_once_per_bar_close)
 
 atr = ta.atr(14)
+
+// REJECTION BLOCKS (made before order blocks so they can count as OB confluence)
+// At a confirmed chart-TF swing whose wick is at least `rbPct`% of the candle range.
+// Bearish: swing-high candle, zone = top of body → high. Bullish: swing-low candle, zone = low → bottom of body.
+// Invalidated when a candle CLOSES beyond the wick.
+phL = ta.pivothigh(high, lenL, lenL)
+plL = ta.pivotlow(low, lenL, lenL)
+if showRB
+    k = lenL
+    rng = high[k] - low[k]
+    if not na(phL) and rng > 0
+        bodyTop = math.max(open[k], close[k])
+        if (high[k] - bodyTop) / rng * 100 >= rbPct
+            pushCap(bearRB, newZone(bar_index - k, high[k], bodyTop, "RB", false), rbMax)
+    if not na(plL) and rng > 0
+        bodyBot = math.min(open[k], close[k])
+        if (bodyBot - low[k]) / rng * 100 >= rbPct
+            pushCap(bullRB, newZone(bar_index - k, bodyBot, low[k], "RB", true), rbMax)
+
+// FAIR VALUE GAPS
+// 3-candle imbalance, wick to wick: bullish = candle 1's HIGH (wick top) up to candle 3's LOW (wick bottom); bearish = candle 1's LOW down to candle 3's HIGH.
+// Candle 2 is the displacement candle in between. The box starts on candle 1; dotted middle line = 50% of the gap.
+// gap at least `fvgAtr` × ATR(14). Drawn when candle 3 CLOSES (no flicker on the live candle); zones are removed only on a closed candle. The box stays fixed where it formed (wicks into it don't move or shrink it).
+if showFVG and barstate.isconfirmed
+    if low > high[2] and close[1] > high[2] and (low - high[2]) >= atr * fvgAtr
+        pushFVG(bullFVG, bullMid, bullPier, bar_index - 2, low, high[2], true, fvgMax)
+    if high < low[2] and close[1] < low[2] and (low[2] - high) >= atr * fvgAtr
+        pushFVG(bearFVG, bearMid, bearPier, bar_index - 2, low[2], high, false, fvgMax)
+
+// ORDER BLOCKS
+// Created when chart-TF structure breaks (BOS or CHoCH).
+// Bullish: the LAST DOWN candle before the turn up = starting at the lowest low of the leg (between the broken swing high and the break),
+// the nearest down candle at or before it whose NEXT candle is an up candle closing beyond it (see "Reversal candle" setting).
+// Zone = that down candle's wick to wick (its high → its low). Bearish is the mirror image (last UP candle before the turn down).
+// No qualifying candle within 3 candles before the leg extreme -> no OB. Invalidated when a candle CLOSES through the far side.
+if showOB and lBrk
+    n = math.min(bar_index - lBFI, 300)
+    if n >= 1
+        if lBK > 0
+            idx = 1
+            lo  = low[1]
+            for i = 1 to n
+                if low[i] < lo
+                    lo  := low[i]
+                    idx := i
+            ob = -1
+            for j = idx to idx + 3
+                bool rev = close[j - 1] > open[j - 1] and (obConf == "Next candle closes beyond the OB candle's close" ? close[j - 1] > close[j] : obConf == "Next candle closes beyond the OB candle's open (body)" ? close[j - 1] > open[j] : close[j - 1] > high[j])
+                if close[j] < open[j] and rev
+                    ob := j
+                    break
+            if ob >= 1
+                pushCap(bullOB, newZone(bar_index - ob, high[ob], low[ob], "OB", true), obMax)
+        else
+            idx = 1
+            hi  = high[1]
+            for i = 1 to n
+                if high[i] > hi
+                    hi  := high[i]
+                    idx := i
+            ob = -1
+            for j = idx to idx + 3
+                bool rev = close[j - 1] < open[j - 1] and (obConf == "Next candle closes beyond the OB candle's close" ? close[j - 1] < close[j] : obConf == "Next candle closes beyond the OB candle's open (body)" ? close[j - 1] < open[j] : close[j - 1] < low[j])
+                if close[j] > open[j] and rev
+                    ob := j
+                    break
+            if ob >= 1
+                pushCap(bearOB, newZone(bar_index - ob, high[ob], low[ob], "OB", false), obMax)
+
+// ── ★ HIGH-PROBABILITY ORDER BLOCKS ──────────────────────────────────────────
+// Checked every candle while the OB is active (an FVG or HTF swing can appear after the OB forms).
+// Once an OB qualifies it stays ★ HP until it is broken.
+var map<int, string> hpWhy   = map.new<int, string>()
+var map<int, bool>   touched = map.new<int, bool>()
+srWhy(float top, float bot) =>
+    string w = ""
+    float tol = atr * hpTol
+    if htfLv.size() > 0
+        for i = 0 to htfLv.size() - 1
+            float v = htfLv.get(i)
+            string nm = htfNm.get(i)
+            if v >= bot - tol and v <= top + tol and not str.contains(w, nm)
+                w := w + (w == "" ? "" : "+") + nm
+    w
+nearAny(array<box> arr, float top, float bot) =>
+    bool f = false
+    float tol = atr * hpTol
+    for b in arr
+        if math.min(b.get_top(), top + tol) >= math.max(b.get_bottom(), bot - tol)
+            f := true
+    f
+markHP(array<box> obs, bool isBull, array<box> fvgs, array<box> rbs) =>
+    int hit = 0
+    if hpOn and obs.size() > 0
+        for b in obs
+            int key = b.get_left() * 2 + (isBull ? 1 : 0)
+            float top = b.get_top()
+            float bot = b.get_bottom()
+            string why = hpWhy.contains(key) ? hpWhy.get(key) : ""
+            if why == ""
+                int cnt = 0
+                string w = ""
+                if useSR
+                    string s = srWhy(top, bot)
+                    if s != ""
+                        cnt += 1
+                        w := s
+                if useFVG and nearAny(fvgs, top, bot)
+                    cnt += 1
+                    w := w + (w == "" ? "" : "+") + "FVG"
+                if useRB and nearAny(rbs, top, bot)
+                    cnt += 1
+                    w := w + (w == "" ? "" : "+") + "RB"
+                if cnt >= hpMin and w != ""
+                    why := w
+                    hpWhy.put(key, w)
+                    color zc = isBull ? bullC : bearC
+                    b.set_bgcolor(color.new(zc, 68))
+                    b.set_border_color(hpCol)
+                    b.set_border_width(2)
+                    b.set_border_style(line.style_solid)
+                    b.set_text("★ " + (isBull ? "▲" : "▼") + " OB " + w)
+                    b.set_text_color(hpCol)
+                    alert("★ High-probability " + (isBull ? "BULLISH" : "BEARISH") + " order block " + str.tostring(bot, format.mintick) + "–" + str.tostring(top, format.mintick) + " (" + w + ") · " + syminfo.ticker, alert.freq_once_per_bar_close)
+            if why != "" and not touched.contains(key) and low <= top and high >= bot
+                touched.put(key, true)
+                hit := isBull ? 1 : -1
+                alert("Price is back at a ★ high-probability " + (isBull ? "BULLISH" : "BEARISH") + " order block " + str.tostring(bot, format.mintick) + "–" + str.tostring(top, format.mintick) + " (" + why + ") · " + syminfo.ticker, alert.freq_once_per_bar_close)
+    hit
+hpBullHit = markHP(bullOB, true, bullFVG, bullRB)
+hpBearHit = markHP(bearOB, false, bearFVG, bearRB)
+// Declutter: an FVG / RB overlapping a ★ OB of the same direction is already named in the OB's tag, so it is hidden (comes back if the OB goes).
+hideUnder(array<box> zs, array<line> mids, array<box> obs, bool isBull, string kind) =>
+    color zc = isBull ? bullC : bearC
+    for [i, z] in zs
+        bool hide = false
+        if mergeHP
+            for o in obs
+                if hpWhy.contains(o.get_left() * 2 + (isBull ? 1 : 0)) and z.get_top() <= o.get_top() and z.get_bottom() >= o.get_bottom()
+                    hide := true
+        z.set_bgcolor(hide ? color.new(zc, 100) : kind == "RB" ? color.new(zc, 92) : color.new(zc, 90))
+        z.set_border_color(hide or kind != "RB" ? color.new(zc, 100) : color.new(zc, 45))
+        z.set_text(hide ? "" : (isBull ? "▲ " : "▼ ") + kind)
+        if mids.size() > i
+            mids.get(i).set_color(color.new(zc, hide ? 100 : fvgMidT))
+    true
+hideUnder(bullFVG, bullMid, bullOB, true, "FVG")
+hideUnder(bearFVG, bearMid, bearOB, false, "FVG")
+hideUnder(bullRB, noMid, bullOB, true, "RB")
+hideUnder(bearRB, noMid, bearOB, false, "RB")
+
+// ── KEY LEVELS: last 4H / 15m candle, today's high / low, opening 15-minute range ──
 string NY = "America/New_York"
 int nyMin = hour(time, NY) * 60 + minute(time, NY)
-int dk = year(time, NY) * 10000 + month(time, NY) * 100 + dayofmonth(time, NY)
+bool inRTH = nyMin >= 570 and nyMin < 960
+bool dStart = dayMode == "Regular session (from 9:30 AM)" ? (inRTH and not inRTH[1]) : dayMode == "Futures day (from 6 PM)" ? (nyMin >= 1080 and not (nyMin[1] >= 1080)) : dayofmonth(time, NY) != dayofmonth(time[1], NY)
+var float dH = na
+var float dL = na
+var int   dT = na
+var float pdH = na
+var float pdL = na
+var int   pdT = na
+if dStart
+    pdH := dH
+    pdL := dL
+    pdT := dT
+    dH := high
+    dL := low
+    dT := time
+else if not na(dH) and (dayMode != "Regular session (from 9:30 AM)" or inRTH)
+    dH := math.max(dH, high)
+    dL := math.min(dL, low)
+bool orBar = nyMin >= 570 and nyMin < 585
+var float orH = na
+var float orL = na
+var int   orT = na
+if orBar and not (nyMin[1] >= 570 and nyMin[1] < 585)
+    orH := high
+    orL := low
+    orT := time
+else if orBar and not na(orH)
+    orH := math.max(orH, high)
+    orL := math.min(orL, low)
+[k4H, k4L, k4T] = request.security(syminfo.tickerid, tfH, [high[1], low[1], time[1]], lookahead = barmerge.lookahead_on)
+[k15H, k15L, k15T] = request.security(syminfo.tickerid, tfM, [high[1], low[1], time[1]], lookahead = barmerge.lookahead_on)
+[k5H, k5L, k5T] = request.security(syminfo.tickerid, tfX, [high[1], low[1], time[1]], lookahead = barmerge.lookahead_on)
+// Rolling high / low by CLOCK time: every chart candle that opened in the last `mins` minutes (up to 499 candles back).
+// Returns the high, the low, and the time of the candle that made each one (so the line starts there).
+rollHL(int mins) =>
+    float hh = high
+    float lo = low
+    int hT = time
+    int lT = time
+    int t0 = time - mins * 60000
+    for i = 1 to 499
+        if na(time[i]) or time[i] < t0
+            break
+        if high[i] > hh
+            hh := high[i]
+            hT := time[i]
+        if low[i] < lo
+            lo := low[i]
+            lT := time[i]
+    [hh, lo, hT, lT]
+var array<line>  keyL = array.new<line>()
+var array<label> keyB = array.new<label>()
+var box orBox = na
+keyLine(int x1, float y, string txt, color c, int w, string st) =>
+    bool merged = false
+    if not na(y) and not na(x1)
+        for b in keyB
+            if not merged and math.abs(b.get_y() - y) <= atr * 0.1
+                b.set_text(txt + " · " + b.get_text())
+                merged := true
+        if not merged
+            keyL.push(line.new(x1, y, time, y, xloc.bar_time, extend = extend.right, color = c, width = w, style = st))
+            keyB.push(label.new(time + 4 * timeframe.in_seconds() * 1000, y, txt + " " + str.tostring(y, format.mintick), xloc.bar_time, style = str.contains(txt, "low") ? label.style_label_upper_left : label.style_label_lower_left, color = color.new(#000000, 30), textcolor = c, size = size.tiny))
+    true
+if barstate.islast
+    for l in keyL
+        l.delete()
+    keyL.clear()
+    for b in keyB
+        b.delete()
+    keyB.clear()
+    box.delete(orBox)
+    orBox := na
+    bool roll = recMode != "Last finished 4H / 15m / extra timeframe candle"
+    if showRec
+        [r4H, r4L, r4HT, r4LT] = rollHL(240)
+        [r15H, r15L, r15HT, r15LT] = rollHL(15)
+        [r5H, r5L, r5HT, r5LT] = rollHL(int(timeframe.in_seconds(tfX) / 60))
+        keyLine(roll ? r4HT : k4T, roll ? r4H : k4H, roll ? "4H high" : nmH + " candle high", keyC, 2, line.style_dashed)
+        keyLine(roll ? r4LT : k4T, roll ? r4L : k4L, roll ? "4H low" : nmH + " candle low", keyC, 2, line.style_dashed)
+        keyLine(roll ? r15HT : k15T, roll ? r15H : k15H, roll ? "15m high" : nmM + " candle high", color.new(keyC, 35), 1, line.style_dashed)
+        keyLine(roll ? r15LT : k15T, roll ? r15L : k15L, roll ? "15m low" : nmM + " candle low", color.new(keyC, 35), 1, line.style_dashed)
+        keyLine(roll ? r5HT : k5T, roll ? r5H : k5H, tfName(tfX) + (roll ? " high" : " candle high"), color.new(keyC, 20), 1, line.style_dotted)
+        keyLine(roll ? r5LT : k5T, roll ? r5L : k5L, tfName(tfX) + (roll ? " low" : " candle low"), color.new(keyC, 20), 1, line.style_dotted)
+    if showDay
+        keyLine(dT, dH, "Day high", keyC, 2, line.style_solid)
+        keyLine(dT, dL, "Day low", keyC, 2, line.style_solid)
+    if showPD
+        keyLine(pdT, pdH, "Yesterday high", color.new(keyC, 20), 1, line.style_dotted)
+        keyLine(pdT, pdL, "Yesterday low", color.new(keyC, 20), 1, line.style_dotted)
+    if showOR and not na(orH)
+        keyLine(orT, orH, "OR15 high", orC, 2, line.style_solid)
+        keyLine(orT, orL, "OR15 low", orC, 2, line.style_solid)
+        if orFill
+            orBox := box.new(orT, orH, orT + 15 * 60000, orL, xloc = xloc.bar_time, border_color = color.new(orC, 100), bgcolor = color.new(orC, 88), text = "OR15", text_size = size.tiny, text_color = color.new(orC, 20), text_halign = text.align_left, text_valign = text.align_top)
 
-// ── Setup / trade state ──
-var int dir = 0
-var float legX = na
-var float legY = na
-var int setBar = na
-var float obT = na
-var float obB = na
-var bool smtOK = false
-var array<float> fvT = array.new<float>()
-var array<float> fvB = array.new<float>()
-var int pos = 0
-var float ent = na
-var float stp = na
-var float tgt = na
-var int lastDay = na
-var box zoneBx = na
-var line entLn = na
-var line stpLn = na
-var line tgtLn = na
-var int nTr = 0
-var int nWin = 0
-var float sumR = 0.0
-
-// SMT at the leg extreme (offset k bars ago): NQ and ES disagree on making a new extreme vs the previous swing before it.
-smtAt(int k, int d) =>
+// ── OTE MODEL ───────────────────────────────────────────────────────────────
+[qEsH, qEsL] = request.security(qSym, timeframe.period, [high, low])
+int qDk = year(time, NY) * 10000 + month(time, NY) * 100 + dayofmonth(time, NY)
+int qBrk = lBrk ? (lBK > 0 ? 1 : -1) : 0
+var int qDir = 0
+var float qLX = na
+var float qLY = na
+var int qLXI = na
+var int qSet = na
+var float qObT = na
+var float qObB = na
+var bool qSmtOK = false
+var array<float> qFvT = array.new<float>()
+var array<float> qFvB = array.new<float>()
+var int qPos = 0
+var float qEnt = na
+var float qStp = na
+var float qTP = na
+var int qDay = na
+var int qCnt = 0
+var box qZone = na
+var line qEL = na
+var line qSL = na
+var line qTL = na
+var int qN = 0
+var int qW = 0
+var float qSum = 0.0
+var array<line>  qFL = array.new<line>()
+var array<label> qFB = array.new<label>()
+qClearFib() =>
+    for l in qFL
+        l.delete()
+    qFL.clear()
+    for b in qFB
+        b.delete()
+    qFB.clear()
+    true
+qDrawFib(int x1, float lx, float ly, int d) =>
+    qClearFib()
+    if qFib
+        float lg = math.abs(ly - lx)
+        for v in array.from(0.0, 0.5, 0.62, 0.705, 0.79, 1.0, -0.27)
+            float y = ly - d * v * lg
+            color c = v == 0.705 ? color.new(color.yellow, 0) : v >= 0.62 and v <= 0.79 ? color.new(color.yellow, 55) : color.new(color.gray, 45)
+            qFL.push(line.new(x1, y, bar_index + 6, y, color = c, width = v == 0.705 ? 2 : 1, style = v == 0.705 ? line.style_solid : line.style_dotted))
+            qFB.push(label.new(bar_index + 6, y, str.tostring(v) + "  " + str.tostring(y, format.mintick), style = label.style_label_left, color = #00000000, textcolor = c, size = size.tiny))
+    true
+qSmtAt(int k, int d) =>
     bool res = false
     int p = na
-    for j = k + len + 1 to math.min(k + 60, 450)
+    for j = k + lenL + 1 to k + 60
         bool isP = true
-        for q = j - len to j + len
+        for q = j - lenL to j + lenL
             if (d == 1 and low[q] < low[j]) or (d == -1 and high[q] > high[j])
                 isP := false
         if isP
@@ -141,129 +761,239 @@ smtAt(int k, int d) =>
             break
     if not na(p)
         bool nqNew = d == 1 ? low[k] < low[p] : high[k] > high[p]
-        float eNow = d == 1 ? math.min(esL[math.max(k - 2, 0)], esL[k], esL[k + 2]) : math.max(esH[math.max(k - 2, 0)], esH[k], esH[k + 2])
-        float ePrev = d == 1 ? math.min(esL[p - 2], esL[p], esL[p + 2]) : math.max(esH[p - 2], esH[p], esH[p + 2])
-        bool esNew = d == 1 ? eNow < ePrev : eNow > ePrev
-        res := not na(eNow) and not na(ePrev) and nqNew != esNew
+        float eNow = d == 1 ? math.min(qEsL[math.max(k - 2, 0)], qEsL[k], qEsL[k + 2]) : math.max(qEsH[math.max(k - 2, 0)], qEsH[k], qEsH[k + 2])
+        float ePrev = d == 1 ? math.min(qEsL[p - 2], qEsL[p], qEsL[p + 2]) : math.max(qEsH[p - 2], qEsH[p], qEsH[p + 2])
+        res := not na(eNow) and not na(ePrev) and nqNew != (d == 1 ? eNow < ePrev : eNow > ePrev)
     res
-
-if barstate.isconfirmed
-    // manage an open trade
-    if pos != 0
-        bool hitS = pos == 1 ? low <= stp : high >= stp
-        bool hitT = pos == 1 ? high >= tgt : low <= tgt
-        bool late = nyMin >= 955
-        if hitS or hitT or late
-            float r = hitS ? -1.0 : hitT ? math.abs(tgt - ent) / math.abs(ent - stp) : pos * (close - ent) / math.abs(ent - stp)
-            nTr += 1
-            nWin += r > 0 ? 1 : 0
-            sumR += r
-            label.new(bar_index, pos == 1 ? high : low, (r > 0 ? "+" : "") + str.tostring(r, "#.##") + "R", style = pos == 1 ? label.style_label_down : label.style_label_up, color = color.new(r > 0 ? longC : shortC, 20), textcolor = color.white, size = size.tiny)
+if qOn and barstate.isconfirmed
+    if na(qDay) or qDay != qDk
+        qDay := qDk
+        qCnt := 0
+    // open trade
+    if qPos != 0
+        bool hitS = qPos == 1 ? low <= qStp : high >= qStp
+        bool hitT = qPos == 1 ? high >= qTP : low <= qTP
+        if hitS or hitT or nyMin >= 955
+            float r = hitS ? -1.0 : hitT ? math.abs(qTP - qEnt) / math.abs(qEnt - qStp) : qPos * (close - qEnt) / math.abs(qEnt - qStp)
+            qN += 1
+            qW += r > 0 ? 1 : 0
+            qSum += r
+            label.new(bar_index, qPos == 1 ? high : low, (r > 0 ? "+" : "") + str.tostring(r, "#.##") + "R", style = qPos == 1 ? label.style_label_down : label.style_label_up, color = color.new(r > 0 ? bullC : bearC, 20), textcolor = color.white, size = size.tiny)
             alert("OTE model: trade closed " + str.tostring(r, "#.##") + "R · " + syminfo.ticker, alert.freq_once_per_bar_close)
-            entLn.set_x2(bar_index)
-            stpLn.set_x2(bar_index)
-            tgtLn.set_x2(bar_index)
-            pos := 0
+            qEL.set_x2(bar_index)
+            qSL.set_x2(bar_index)
+            qTL.set_x2(bar_index)
+            qPos := 0
+            qClearFib()
         else
-            entLn.set_x2(bar_index + ext)
-            stpLn.set_x2(bar_index + ext)
-            tgtLn.set_x2(bar_index + ext)
-    // a waiting limit order
-    if dir != 0 and pos == 0
-        float leg = math.abs(legY - legX)
-        float e = legY - dir * fillLv * leg
-        bool filled = dir == 1 ? low <= e : high >= e
-        bool cancel = bar_index - setBar > waitN or nyMin > 930 or brk == -dir or (oneDay and lastDay == dk)
+            qEL.set_x2(bar_index + zExt)
+            qSL.set_x2(bar_index + zExt)
+            qTL.set_x2(bar_index + zExt)
+    // waiting limit order
+    if qDir != 0 and qPos == 0
+        float leg = math.abs(qLY - qLX)
+        float e = qLY - qDir * qFill * leg
+        bool filled = qDir == 1 ? low <= e : high >= e
+        bool cancel = bar_index - qSet > qWait or nyMin > 930 or qBrk == -qDir or qCnt >= qMax
         if filled and not cancel
-            float zT = dir == 1 ? legY - zLo * leg : legY + zHi * leg
-            float zB = dir == 1 ? legY - zHi * leg : legY + zLo * leg
+            float zT = qDir == 1 ? qLY - 0.62 * leg : qLY + 0.79 * leg
+            float zB = qDir == 1 ? qLY - 0.79 * leg : qLY + 0.62 * leg
             bool hasF = false
-            if fvT.size() > 0
-                for i = 0 to fvT.size() - 1
-                    if math.min(fvT.get(i), zT) >= math.max(fvB.get(i), zB)
+            if qFvT.size() > 0
+                for i = 0 to qFvT.size() - 1
+                    if math.min(qFvT.get(i), zT) >= math.max(qFvB.get(i), zB)
                         hasF := true
-            bool hasO = math.min(obT, zT) >= math.max(obB, zB)
-            float s = legX - dir * buf
-            float risk = math.abs(e - s)
-            bool ok = risk >= minRisk and leg >= atr and (not needF or hasF) and (not needO or hasO) and (not needSMT or smtOK)
-            if ok
-                pos := dir
-                ent := e
-                stp := s
-                tgt := tgtMode == "Leg high / low" ? legY : tgtMode == "-27% extension" ? legY + dir * 0.27 * leg : e + dir * 2 * risk
-                lastDay := dk
-                color c = dir == 1 ? longC : shortC
-                entLn := line.new(bar_index, ent, bar_index + ext, ent, color = c, width = 2)
-                stpLn := line.new(bar_index, stp, bar_index + ext, stp, color = color.new(shortC, 0), style = line.style_dashed)
-                tgtLn := line.new(bar_index, tgt, bar_index + ext, tgt, color = color.new(longC, 0), style = line.style_dashed)
-                label.new(bar_index, ent, (dir == 1 ? "OTE LONG " : "OTE SHORT ") + str.tostring(ent, format.mintick) + (hasF ? " +FVG" : "") + (hasO ? " +OB" : "") + (smtOK ? " +SMT" : ""), style = dir == 1 ? label.style_label_up : label.style_label_down, color = c, textcolor = color.white, size = size.small)
-                alert("OTE model: " + (dir == 1 ? "LONG" : "SHORT") + " filled at " + str.tostring(ent, format.mintick) + ", stop " + str.tostring(stp, format.mintick) + ", target " + str.tostring(tgt, format.mintick) + " · " + syminfo.ticker, alert.freq_once_per_bar_close)
-                if pos == 1 ? low <= stp : high >= stp
-                    nTr += 1
-                    sumR += -1.0
-                    label.new(bar_index, pos == 1 ? low : high, "-1R", style = pos == 1 ? label.style_label_up : label.style_label_down, color = color.new(shortC, 20), textcolor = color.white, size = size.tiny)
-                    entLn.set_x2(bar_index)
-                    stpLn.set_x2(bar_index)
-                    tgtLn.set_x2(bar_index)
-                    pos := 0
-            dir := 0
-            box.set_right(zoneBx, bar_index)
+            bool hasO = math.min(qObT, zT) >= math.max(qObB, zB)
+            float st = qLX - qDir * qBuf
+            float risk = math.abs(e - st)
+            if risk >= qMinR and leg >= atr and (not qNeedF or hasF) and (not qNeedO or hasO) and (not qSMT or qSmtOK)
+                qPos := qDir
+                qEnt := e
+                qStp := st
+                qTP := qTgt == "Leg high / low" ? qLY : qTgt == "-27% extension" ? qLY + qDir * 0.27 * leg : e + qDir * 2 * risk
+                qCnt += 1
+                color c = qDir == 1 ? bullC : bearC
+                qEL := line.new(bar_index, qEnt, bar_index + zExt, qEnt, color = c, width = 2)
+                qSL := line.new(bar_index, qStp, bar_index + zExt, qStp, color = bearC, style = line.style_dashed)
+                qTL := line.new(bar_index, qTP, bar_index + zExt, qTP, color = bullC, style = line.style_dashed)
+                label.new(bar_index, qEnt, (qDir == 1 ? "OTE LONG" : "OTE SHORT") + (hasF ? " +FVG" : "") + (hasO ? " +OB" : "") + (qSmtOK ? " +SMT" : ""), style = qDir == 1 ? label.style_label_up : label.style_label_down, color = c, textcolor = color.white, size = size.tiny)
+                alert("OTE model: " + (qDir == 1 ? "LONG" : "SHORT") + " filled " + str.tostring(qEnt, format.mintick) + ", stop " + str.tostring(qStp, format.mintick) + ", target " + str.tostring(qTP, format.mintick) + " · " + syminfo.ticker, alert.freq_once_per_bar_close)
+                if qPos == 1 ? low <= qStp : high >= qStp
+                    qN += 1
+                    qSum += -1.0
+                    label.new(bar_index, qPos == 1 ? low : high, "-1R", style = qPos == 1 ? label.style_label_up : label.style_label_down, color = color.new(bearC, 20), textcolor = color.white, size = size.tiny)
+                    qEL.set_x2(bar_index)
+                    qSL.set_x2(bar_index)
+                    qTL.set_x2(bar_index)
+                    qPos := 0
+                    qClearFib()
+            else
+                qClearFib()
+            qDir := 0
+            box.set_right(qZone, bar_index)
         else if cancel
-            dir := 0
-            box.set_right(zoneBx, bar_index)
-            box.set_bgcolor(zoneBx, color.new(color.gray, 94))
-            box.set_border_color(zoneBx, color.new(color.gray, 80))
+            qDir := 0
+            box.set_right(qZone, bar_index)
+            box.set_bgcolor(qZone, color.new(color.gray, 94))
+            qClearFib()
         else
-            legY := dir == 1 ? math.max(legY, high) : math.min(legY, low)
-            float lg = math.abs(legY - legX)
-            box.set_right(zoneBx, bar_index + ext)
-            box.set_top(zoneBx, dir == 1 ? legY - zLo * lg : legY + zHi * lg)
-            box.set_bottom(zoneBx, dir == 1 ? legY - zHi * lg : legY + zLo * lg)
-    // a new aligned 1m break arms a setup
-    bool aligned = brk != 0 and (not needH or tH == brk) and (not needM or tM == brk)
-    if aligned and pos == 0 and nyMin >= 575 and nyMin <= 900 and not na(bfi) and not (oneDay and lastDay == dk)
-        int n = math.min(bar_index - bfi, 300)
+            qLY := qDir == 1 ? math.max(qLY, high) : math.min(qLY, low)
+            float lg = math.abs(qLY - qLX)
+            box.set_right(qZone, bar_index + zExt)
+            box.set_top(qZone, qDir == 1 ? qLY - 0.62 * lg : qLY + 0.79 * lg)
+            box.set_bottom(qZone, qDir == 1 ? qLY - 0.79 * lg : qLY + 0.62 * lg)
+            qDrawFib(qLXI, qLX, qLY, qDir)
+    // a new 1m break with the trend filter passed arms a setup
+    bool qAl = qBrk != 0 and (qTrend == "No trend filter" or (mTrend == qBrk and (qTrend == "15m agrees" or hTrend == qBrk)))
+    bool qInS = not na(time(timeframe.period, qSess, "America/New_York"))
+    if qAl and qPos == 0 and qInS and not na(lBFI) and qCnt < qMax
+        int n = math.min(bar_index - lBFI, 300)
         int ll = 0
         for i = 0 to n
-            if brk == 1 ? low[i] < low[ll] : high[i] > high[ll]
+            if qBrk == 1 ? low[i] < low[ll] : high[i] > high[ll]
                 ll := i
-        dir := brk
-        legX := brk == 1 ? low[ll] : high[ll]
-        legY := brk == 1 ? high : low
-        setBar := bar_index
-        // OB = last down (up) candle at or before the leg extreme whose next candle is an up (down) candle closing beyond its close; zone = its wick to wick
+        if qDir != 0
+            box.set_right(qZone, bar_index)
+            box.set_bgcolor(qZone, color.new(color.gray, 94))
+        qDir := qBrk
+        qLX := qBrk == 1 ? low[ll] : high[ll]
+        qLY := qBrk == 1 ? high : low
+        qLXI := bar_index - ll
+        qSet := bar_index
         int ob = -1
         for j = math.max(ll, 1) to ll + 3
-            bool rev = brk == 1 ? close[j - 1] > open[j - 1] and close[j - 1] > close[j] : close[j - 1] < open[j - 1] and close[j - 1] < close[j]
-            if (brk == 1 ? close[j] < open[j] : close[j] > open[j]) and rev
+            bool rev = qBrk == 1 ? close[j - 1] > open[j - 1] and close[j - 1] > close[j] : close[j - 1] < open[j - 1] and close[j - 1] < close[j]
+            if (qBrk == 1 ? close[j] < open[j] : close[j] > open[j]) and rev
                 ob := j
                 break
-        obT := ob >= 1 ? high[ob] : na
-        obB := ob >= 1 ? low[ob] : na
-        fvT.clear()
-        fvB.clear()
+        qObT := ob >= 1 ? high[ob] : na
+        qObB := ob >= 1 ? low[ob] : na
+        qFvT.clear()
+        qFvB.clear()
         if ll >= 2
             for k = 0 to ll - 2
-                if brk == 1 and low[k] > high[k + 2] and close[k + 1] > high[k + 2] and low[k] - high[k + 2] >= fvgAtr * atr
-                    fvT.push(low[k])
-                    fvB.push(high[k + 2])
-                if brk == -1 and high[k] < low[k + 2] and close[k + 1] < low[k + 2] and low[k + 2] - high[k] >= fvgAtr * atr
-                    fvT.push(low[k + 2])
-                    fvB.push(high[k])
-        smtOK := smtAt(ll, brk)
-        float lg = math.abs(legY - legX)
-        color c = brk == 1 ? longC : shortC
-        zoneBx := box.new(bar_index, brk == 1 ? legY - zLo * lg : legY + zHi * lg, bar_index + ext, brk == 1 ? legY - zHi * lg : legY + zLo * lg, border_color = color.new(c, 50), bgcolor = color.new(c, 85), text = "OTE " + (brk == 1 ? "buy" : "sell") + " zone", text_size = size.tiny, text_color = color.new(c, 10), text_halign = text.align_left)
-        alert("OTE model: " + (brk == 1 ? "bullish" : "bearish") + " break with trends aligned, waiting for the OTE retrace · " + syminfo.ticker, alert.freq_once_per_bar_close)
+                if qBrk == 1 and low[k] > high[k + 2] and close[k + 1] > high[k + 2] and low[k] - high[k + 2] >= fvgAtr * atr
+                    qFvT.push(low[k])
+                    qFvB.push(high[k + 2])
+                if qBrk == -1 and high[k] < low[k + 2] and close[k + 1] < low[k + 2] and low[k + 2] - high[k] >= fvgAtr * atr
+                    qFvT.push(low[k + 2])
+                    qFvB.push(high[k])
+        qSmtOK := qSmtAt(ll, qBrk)
+        float lg = math.abs(qLY - qLX)
+        color c = qBrk == 1 ? bullC : bearC
+        qZone := box.new(qLXI, qBrk == 1 ? qLY - 0.62 * lg : qLY + 0.79 * lg, bar_index + zExt, qBrk == 1 ? qLY - 0.79 * lg : qLY + 0.62 * lg, border_color = color.new(c, 60), bgcolor = color.new(c, 88), text = "OTE", text_size = size.tiny, text_color = color.new(c, 20), text_halign = text.align_right)
+        qDrawFib(qLXI, qLX, qLY, qBrk)
+        alert("OTE model: " + (qBrk == 1 ? "bullish" : "bearish") + " break with the trend, waiting for the OTE retrace · " + syminfo.ticker, alert.freq_once_per_bar_close)
+var table qTb = table.new(position.top_right, 4, 1, bgcolor = color.new(#000000, 40))
+if qOn and qStats and barstate.islast
+    qTb.cell(0, 0, "OTE " + str.tostring(qN) + " trades", text_color = color.white, text_size = size.tiny)
+    qTb.cell(1, 0, qN > 0 ? str.tostring(100.0 * qW / qN, "#") + "% won" : "", text_color = color.white, text_size = size.tiny)
+    qTb.cell(2, 0, qN > 0 ? str.tostring(qSum / qN, "+#.##;-#.##") + "R avg" : "", text_color = qSum >= 0 ? bullC : bearC, text_size = size.tiny)
+    qTb.cell(3, 0, qDir != 0 ? "waiting " + (qDir == 1 ? "▲" : "▼") : qPos != 0 ? "in trade " + (qPos == 1 ? "▲" : "▼") : "", text_color = color.yellow, text_size = size.tiny)
 
-// ── Results table (chart history only; no costs) ──
-var table tb = table.new(position.top_right, 2, 4, bgcolor = color.new(#000000, 40))
-if showStats and barstate.islast
-    tb.cell(0, 0, "OTE model", text_color = color.white, text_size = size.small)
-    tb.cell(1, 0, "", text_color = color.white)
-    tb.cell(0, 1, "Trades", text_color = color.white, text_size = size.small)
-    tb.cell(1, 1, str.tostring(nTr), text_color = color.white, text_size = size.small)
-    tb.cell(0, 2, "Won", text_color = color.white, text_size = size.small)
-    tb.cell(1, 2, nTr > 0 ? str.tostring(100.0 * nWin / nTr, "#") + "%" : "–", text_color = color.white, text_size = size.small)
-    tb.cell(0, 3, "Avg R", text_color = color.white, text_size = size.small)
-    tb.cell(1, 3, nTr > 0 ? str.tostring(sumR / nTr, "#.##") : "–", text_color = sumR >= 0 ? longC : shortC, text_size = size.small)
+// ── Trend table (compact) ───────────────────────────────────────────────────
+trendTxt(int t) => t == 1 ? "▲" : t == -1 ? "▼" : "–"
+swTxt(float p) => na(p) ? "–" : str.tostring(p, format.mintick)
+countHP(array<box> arr, bool isBull) =>
+    int c = 0
+    for b in arr
+        if hpWhy.contains(b.get_left() * 2 + (isBull ? 1 : 0))
+            c += 1
+    c
+
+var table tb = table.new(position.bottom_right, 4, 5, bgcolor = color.new(#000000, 40), border_width = 0)
+if showTable and barstate.islast
+    w  = color.new(baseC, 0)
+    g  = color.new(baseC, 50)
+    sz = size.tiny
+    table.cell(tb, 0, 0, "", text_size = sz)
+    table.cell(tb, 1, 0, "", text_size = sz)
+    table.cell(tb, 2, 0, "High", text_color = g, text_size = sz)
+    table.cell(tb, 3, 0, "Low", text_color = g, text_size = sz)
+    table.cell(tb, 0, 1, nmH, text_color = w, text_size = sz)
+    table.cell(tb, 1, 1, trendTxt(hTrend), text_color = hTrend == 1 ? bullC : hTrend == -1 ? bearC : w, text_size = sz)
+    table.cell(tb, 2, 1, swTxt(hSH), text_color = w, text_size = sz)
+    table.cell(tb, 3, 1, swTxt(hSL), text_color = w, text_size = sz)
+    table.cell(tb, 0, 2, nmM, text_color = w, text_size = sz)
+    table.cell(tb, 1, 2, trendTxt(mTrend), text_color = mTrend == 1 ? bullC : mTrend == -1 ? bearC : w, text_size = sz)
+    table.cell(tb, 2, 2, swTxt(mSH), text_color = w, text_size = sz)
+    table.cell(tb, 3, 2, swTxt(mSL), text_color = w, text_size = sz)
+    table.cell(tb, 0, 3, nmL, text_color = w, text_size = sz)
+    table.cell(tb, 1, 3, trendTxt(lTrend), text_color = lTrend == 1 ? bullC : lTrend == -1 ? bearC : w, text_size = sz)
+    table.cell(tb, 2, 3, swTxt(lSH), text_color = w, text_size = sz)
+    table.cell(tb, 3, 3, swTxt(lSL), text_color = w, text_size = sz)
+    table.cell(tb, 0, 4, "★ HP OB", text_color = hpCol, text_size = sz)
+    table.cell(tb, 1, 4, "", text_size = sz)
+    table.cell(tb, 2, 4, "▲ " + str.tostring(countHP(bullOB, true)), text_color = bullC, text_size = sz)
+    table.cell(tb, 3, 4, "▼ " + str.tostring(countHP(bearOB, false)), text_color = bearC, text_size = sz)
+
+// ── Trend panel: mini charts of each timeframe (bottom left by default) ──
+pkHTF(int n) =>
+    array<float> a = array.new<float>()
+    for i = n - 1 to 0
+        a.push(open[i])
+        a.push(high[i])
+        a.push(low[i])
+        a.push(close[i])
+    a
+aPH = request.security(syminfo.tickerid, tfH, pkHTF(pnN))
+aPM = request.security(syminfo.tickerid, tfM, pkHTF(pnN))
+aPL = pkHTF(pnN)
+pnLoc = pnPos == "Bottom left" ? position.bottom_left : pnPos == "Bottom right" ? position.bottom_right : pnPos == "Top left" ? position.top_left : position.top_right
+var table pn = table.new(pnLoc, 3 * (pnN + 1), pnR + 2, bgcolor = color.new(#000000, 35), border_width = 0, frame_width = 0)
+varip bool pnMerged = false
+drawMini(int c0, array<float> a, string nm, int tr, int bk) =>
+    int n = a.size() / 4
+    float hi = na
+    float lo = na
+    for k = 0 to n - 1
+        float h = a.get(4 * k + 1)
+        float l = a.get(4 * k + 2)
+        if not na(h)
+            hi := na(hi) ? h : math.max(hi, h)
+            lo := na(lo) ? l : math.min(lo, l)
+    color tc = tr == 1 ? bullC : tr == -1 ? bearC : color.gray
+    string head = nm + " " + (tr == 1 ? "▲ UP" : tr == -1 ? "▼ DOWN" : "–") + (bk == 0 ? "" : math.abs(bk) == 2 ? " · CHoCH" : " · BOS")
+    pn.cell(c0, 0, head, text_color = tc, text_size = size.tiny, text_halign = text.align_left)
+    if not pnMerged
+        pn.merge_cells(c0, 0, c0 + n - 1, 0)
+    float step = na(hi) or hi == lo ? 1.0 : (hi - lo) / pnR
+    for k = 0 to n - 1
+        float o = a.get(4 * k)
+        float h = a.get(4 * k + 1)
+        float l = a.get(4 * k + 2)
+        float c = a.get(4 * k + 3)
+        color cc = c >= o ? bullC : bearC
+        for r = 1 to pnR
+            float top = hi - (r - 1) * step
+            float bot = hi - r * step
+            bool inW = not na(h) and math.min(top, h) >= math.max(bot, l)
+            bool inB = not na(h) and math.min(top, math.max(o, c)) >= math.max(bot, math.min(o, c))
+            pn.cell(c0 + k, r, "", width = pnW, height = pnH, bgcolor = inB ? color.new(cc, 0) : inW ? color.new(cc, 65) : color.new(#000000, 100))
+    pn.cell(c0 + n, 0, "", width = pnW, height = pnH)
+    true
+if pnOn and barstate.islast
+    int col = 0
+    if pnMode == "All side by side" or pnMode == "4H only"
+        drawMini(col, aPH, nmH, hTrend, hBK)
+        col += pnN + 1
+    if pnMode == "All side by side" or pnMode == "15m only"
+        drawMini(col, aPM, nmM, mTrend, mBK)
+        col += pnN + 1
+    if pnMode == "All side by side" or pnMode == "Chart timeframe only"
+        drawMini(col, aPL, nmL, lTrend, lBK)
+    pnMerged := true
+
+// ── Alerts ──────────────────────────────────────────────────────────────────
+alertcondition(bullConv > 0 or bearConv > 0, "New inverse FVG (IFVG)", "An FVG was closed through by the first candle to pass it: now an inverse FVG")
+alertcondition(bullBrk > 0 or bearBrk > 0, "FVG closed through (not an IFVG)", "An FVG was closed through after price had already been past it: removed, not an IFVG")
+alertcondition(hBrk and hBK > 0, "4H bullish BOS/CHoCH", "4H structure broke bullish")
+alertcondition(hBrk and hBK < 0, "4H bearish BOS/CHoCH", "4H structure broke bearish")
+alertcondition(mBrk and mBK > 0, "15m bullish BOS/CHoCH", "15m structure broke bullish")
+alertcondition(mBrk and mBK < 0, "15m bearish BOS/CHoCH", "15m structure broke bearish")
+alertcondition(lBrk and lBK > 0, "Chart TF bullish BOS/CHoCH", "Chart TF structure broke bullish")
+alertcondition(lBrk and lBK < 0, "Chart TF bearish BOS/CHoCH", "Chart TF structure broke bearish")
+alertcondition(hBrk and hBK == 2 or mBrk and mBK == 2, "HTF bullish CHoCH (4H or 15m)", "Bullish change of character on 4H/15m")
+alertcondition(hBrk and hBK == -2 or mBrk and mBK == -2, "HTF bearish CHoCH (4H or 15m)", "Bearish change of character on 4H/15m")
+alertcondition(hpBullHit == 1, "Price back at ★ HP BULLISH order block", "Price is back at a high-probability bullish order block")
+alertcondition(hpBearHit == -1, "Price back at ★ HP BEARISH order block", "Price is back at a high-probability bearish order block")
