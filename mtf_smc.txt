@@ -426,7 +426,7 @@ if showFVG and barstate.isconfirmed
 // Bullish: the LAST DOWN candle before the turn up = starting at the lowest low of the leg (between the broken swing high and the break),
 // the nearest down candle at or before it whose NEXT candle is an up candle closing beyond it (see "Reversal candle" setting).
 // Zone = that down candle's wick to wick (its high → its low). Bearish is the mirror image (last UP candle before the turn down).
-// No qualifying candle within 6 candles of the leg extreme -> no OB. Invalidated when a candle CLOSES through the far side.
+// No qualifying candle within 3 candles before the leg extreme -> no OB. Invalidated when a candle CLOSES through the far side.
 if showOB and lBrk
     n = math.min(bar_index - lBFI, 300)
     if n >= 1
@@ -438,7 +438,7 @@ if showOB and lBrk
                     lo  := low[i]
                     idx := i
             ob = -1
-            for j = idx to idx + 5
+            for j = idx to idx + 3
                 bool rev = close[j - 1] > open[j - 1] and (obConf == "Next candle closes beyond the OB candle's close" ? close[j - 1] > close[j] : obConf == "Next candle closes beyond the OB candle's open (body)" ? close[j - 1] > open[j] : close[j - 1] > high[j])
                 if close[j] < open[j] and rev
                     ob := j
@@ -453,7 +453,7 @@ if showOB and lBrk
                     hi  := high[i]
                     idx := i
             ob = -1
-            for j = idx to idx + 5
+            for j = idx to idx + 3
                 bool rev = close[j - 1] < open[j - 1] and (obConf == "Next candle closes beyond the OB candle's close" ? close[j - 1] < close[j] : obConf == "Next candle closes beyond the OB candle's open (body)" ? close[j - 1] < open[j] : close[j - 1] < low[j])
                 if close[j] > open[j] and rev
                     ob := j

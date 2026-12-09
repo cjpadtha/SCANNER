@@ -233,7 +233,7 @@ if barstate.isconfirmed
         setBar := bar_index
         // OB = last down (up) candle at or before the leg extreme whose next candle is an up (down) candle closing beyond its close; zone = its wick to wick
         int ob = -1
-        for j = math.max(ll, 1) to ll + 5
+        for j = math.max(ll, 1) to ll + 3
             bool rev = brk == 1 ? close[j - 1] > open[j - 1] and close[j - 1] > close[j] : close[j - 1] < open[j - 1] and close[j - 1] < close[j]
             if (brk == 1 ? close[j] < open[j] : close[j] > open[j]) and rev
                 ob := j
