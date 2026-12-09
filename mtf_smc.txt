@@ -11,6 +11,7 @@
 //  CLEANER: shorter tags, FVGs as light fills, FVGs / RBs inside a ★ OB hidden, key levels at the same price merged into one label.
 //  NEW: inverse FVGs (IFVG): the first candle to get past an FVG closes through it -> box flips colour (▼/▲ IFVG). Already passed before -> removed + alert.
 //  FVGs are drawn the moment candle 3 closes; min gap lowered to 0.1 × ATR so clear gaps after big candles are not skipped.
+//  OB = last down (up) candle before the turn, confirmed by the next candle closing the other way; zone = that candle's wick to wick.
 //  Every statement is on ONE line (pastes without the CE10156 line-continuation error).
 //  Non-repainting: HTF values only update after the HTF candle closes.
 //  Vault note: FVGs tested ≈ coin flip on NQ; this is a context / marking tool, not a proven edge.
@@ -44,6 +45,7 @@ lenL  = input.int(5, "Swing strength (candles each side)", minval = 1, group = g
 gO = "Order blocks (chart TF) — solid fill"
 showOB = input.bool(true, "Show", group = gO)
 obMax  = input.int(2, "Max active per side", minval = 1, maxval = 20, group = gO)
+obConf = input.string("Next candle closes beyond the OB candle's close", "Reversal candle (the one right after the OB candle)", options = ["Next candle closes beyond the OB candle's close", "Next candle closes beyond the OB candle's open (body)", "Next candle closes beyond the OB candle's wick (full engulf)"], group = gO, tooltip = "Bullish OB = the last DOWN candle before price turns up; the next candle must be an UP candle that closes this far. Bearish = mirror. The zone is that candle's wick to wick (high to low).")
 
 gP = "★ High-probability order blocks"
 hpOn    = input.bool(true, "Mark high-probability OBs", group = gP)
@@ -421,9 +423,10 @@ if showFVG and barstate.isconfirmed
 
 // ORDER BLOCKS
 // Created when chart-TF structure breaks (BOS or CHoCH).
-// Bullish: the candle that made the lowest low of the leg between the broken swing high and the break;
-// if that candle closed up, use the last down-close candle just before it. Zone = that candle's high → the leg's low.
-// Bearish is the mirror image. Invalidated when a candle CLOSES through the far side.
+// Bullish: the LAST DOWN candle before the turn up = starting at the lowest low of the leg (between the broken swing high and the break),
+// the nearest down candle at or before it whose NEXT candle is an up candle closing beyond it (see "Reversal candle" setting).
+// Zone = that down candle's wick to wick (its high → its low). Bearish is the mirror image (last UP candle before the turn down).
+// No qualifying candle within 6 candles of the leg extreme -> no OB. Invalidated when a candle CLOSES through the far side.
 if showOB and lBrk
     n = math.min(bar_index - lBFI, 300)
     if n >= 1
@@ -434,13 +437,14 @@ if showOB and lBrk
                 if low[i] < lo
                     lo  := low[i]
                     idx := i
-            ob = idx
-            if close[idx] >= open[idx]
-                for j = idx + 1 to idx + 3
-                    if close[j] < open[j]
-                        ob := j
-                        break
-            pushCap(bullOB, newZone(bar_index - ob, high[ob], math.min(low[ob], lo), "OB", true), obMax)
+            ob = -1
+            for j = idx to idx + 5
+                bool rev = close[j - 1] > open[j - 1] and (obConf == "Next candle closes beyond the OB candle's close" ? close[j - 1] > close[j] : obConf == "Next candle closes beyond the OB candle's open (body)" ? close[j - 1] > open[j] : close[j - 1] > high[j])
+                if close[j] < open[j] and rev
+                    ob := j
+                    break
+            if ob >= 1
+                pushCap(bullOB, newZone(bar_index - ob, high[ob], low[ob], "OB", true), obMax)
         else
             idx = 1
             hi  = high[1]
@@ -448,13 +452,14 @@ if showOB and lBrk
                 if high[i] > hi
                     hi  := high[i]
                     idx := i
-            ob = idx
-            if close[idx] <= open[idx]
-                for j = idx + 1 to idx + 3
-                    if close[j] > open[j]
-                        ob := j
-                        break
-            pushCap(bearOB, newZone(bar_index - ob, math.max(high[ob], hi), low[ob], "OB", false), obMax)
+            ob = -1
+            for j = idx to idx + 5
+                bool rev = close[j - 1] < open[j - 1] and (obConf == "Next candle closes beyond the OB candle's close" ? close[j - 1] < close[j] : obConf == "Next candle closes beyond the OB candle's open (body)" ? close[j - 1] < open[j] : close[j - 1] < low[j])
+                if close[j] > open[j] and rev
+                    ob := j
+                    break
+            if ob >= 1
+                pushCap(bearOB, newZone(bar_index - ob, high[ob], low[ob], "OB", false), obMax)
 
 // ── ★ HIGH-PROBABILITY ORDER BLOCKS ──────────────────────────────────────────
 // Checked every candle while the OB is active (an FVG or HTF swing can appear after the OB forms).

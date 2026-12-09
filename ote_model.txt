@@ -6,6 +6,7 @@
 //   2. The 1m chart breaks a swing high (BOS / CHoCH) between 9:35 and 15:00 New York.
 //   3. Leg = lowest low between the broken swing high and the break -> highest high since (keeps updating until filled).
 //   4. Limit buy at the 70.5% retracement (OTE zone 62–79% is shaded). Optional: needs a bullish FVG in the leg and/or the order block inside the zone, and/or SMT vs ES.
+//      Order block = the last down (up) candle before the turn, next candle closes the other way; zone = that candle's wick to wick.
 //   5. Cancelled if not filled in 60 candles, after 15:30, if the 1m breaks the other way. Stop = leg low − 2 pts. Target = leg high / −27% extension / 2R.
 //   6. One trade a day (first fill). Flat at 15:55.
 //  ⚠ Vault backtest 2023-01 → 2026-11 (Research/2026-12-08 OTE + FVG-OB + 3-timeframe structure model): no edge, −0.11 to +0.03R per trade
@@ -230,14 +231,15 @@ if barstate.isconfirmed
         legX := brk == 1 ? low[ll] : high[ll]
         legY := brk == 1 ? high : low
         setBar := bar_index
-        int ob = ll
-        if brk == 1 ? close[ll] >= open[ll] : close[ll] <= open[ll]
-            for j = ll + 1 to ll + 3
-                if brk == 1 ? close[j] < open[j] : close[j] > open[j]
-                    ob := j
-                    break
-        obT := brk == 1 ? high[ob] : math.max(high[ob], legX)
-        obB := brk == 1 ? math.min(low[ob], legX) : low[ob]
+        // OB = last down (up) candle at or before the leg extreme whose next candle is an up (down) candle closing beyond its close; zone = its wick to wick
+        int ob = -1
+        for j = math.max(ll, 1) to ll + 5
+            bool rev = brk == 1 ? close[j - 1] > open[j - 1] and close[j - 1] > close[j] : close[j - 1] < open[j - 1] and close[j - 1] < close[j]
+            if (brk == 1 ? close[j] < open[j] : close[j] > open[j]) and rev
+                ob := j
+                break
+        obT := ob >= 1 ? high[ob] : na
+        obB := ob >= 1 ? low[ob] : na
         fvT.clear()
         fvB.clear()
         if ll >= 2
