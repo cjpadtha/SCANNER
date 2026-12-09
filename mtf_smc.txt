@@ -28,7 +28,7 @@ bearC   = input.color(color.new(#ef5350, 0), "Bearish zones colour", group = gC)
 maxBrk  = input.int(3, "BOS / CHoCH shown per timeframe", minval = 1, maxval = 20, group = gC)
 showSwingLbl = input.bool(false, "Label swings (HH / HL / LH / LL)", group = gC)
 showBreaks   = input.bool(true, "Mark BOS / CHoCH", group = gC)
-showTable    = input.bool(true, "Show trend table", group = gC)
+showTable    = input.bool(false, "Show old trend table (the trend panel shows the same)", group = gC)
 
 gH = "4H structure"
 showH = input.bool(true, "Show", group = gH)
@@ -97,12 +97,10 @@ revC4  = input.color(color.new(#4fc3f7, 0), "4H reversal colour", group = gV)
 revCD  = input.color(color.new(#ce93d8, 0), "Daily reversal colour", group = gV)
 gB = "Trend panel (mini charts)"
 pnOn   = input.bool(true, "Show trend panel", group = gB)
-pnMode = input.string("All side by side", "Show", options = ["All side by side", "4H only", "15m only", "Chart timeframe only"], group = gB, tooltip = "4H / 15m = the two structure timeframes set above. Header = trend and the last break (BOS or CHoCH).")
+pnMode = input.string("All (stacked)", "Show", options = ["All (stacked)", "4H only", "15m only", "Chart timeframe only"], group = gB, tooltip = "One row per timeframe: trend + last break, a mini chart of the last candles (bar height = where each candle closed in the range, green = up candle, red = down), and the last swing high / low.")
 pnPos  = input.string("Bottom left", "Corner", options = ["Bottom left", "Bottom right", "Top left", "Top right"], group = gB)
 pnN    = input.int(16, "Candles per mini chart", minval = 6, maxval = 30, group = gB)
-pnR    = input.int(8, "Mini chart height (rows)", minval = 4, maxval = 16, group = gB)
-pnW    = input.float(0.25, "Cell width (% of chart)", minval = 0.05, maxval = 2, step = 0.05, group = gB)
-pnH    = input.float(0.6, "Cell height (% of chart)", minval = 0.1, maxval = 3, step = 0.1, group = gB)
+pnSize = input.string("Small", "Text size", options = ["Tiny", "Small", "Normal"], group = gB)
 keepBroken = input.bool(false, "Keep broken / filled zones on chart (faded)", group = "Zones")
 
 // one colour, different strength per timeframe
@@ -716,7 +714,8 @@ if showTable and barstate.islast
     table.cell(tb, 2, 4, "▲ " + str.tostring(countHP(bullOB, true)), text_color = bullC, text_size = sz)
     table.cell(tb, 3, 4, "▼ " + str.tostring(countHP(bearOB, false)), text_color = bearC, text_size = sz)
 
-// ── Trend panel: mini charts of each timeframe (bottom left by default) ──
+// ── Trend panel: one readable row per timeframe (bottom left by default) ──
+// Row = timeframe | trend + last break | mini chart (one bar per candle: height = where it closed in the range, green up / red down) | swing high / low.
 pkHTF(int n) =>
     array<float> a = array.new<float>()
     for i = n - 1 to 0
@@ -729,49 +728,38 @@ aPH = request.security(syminfo.tickerid, tfH, pkHTF(pnN))
 aPM = request.security(syminfo.tickerid, tfM, pkHTF(pnN))
 aPL = pkHTF(pnN)
 pnLoc = pnPos == "Bottom left" ? position.bottom_left : pnPos == "Bottom right" ? position.bottom_right : pnPos == "Top left" ? position.top_left : position.top_right
-var table pn = table.new(pnLoc, 3 * (pnN + 1), pnR + 2, bgcolor = color.new(#000000, 35), border_width = 0, frame_width = 0)
-varip bool pnMerged = false
-drawMini(int c0, array<float> a, string nm, int tr, int bk) =>
+pnSz = pnSize == "Small" ? size.small : pnSize == "Normal" ? size.normal : size.tiny
+var table pn = table.new(pnLoc, pnN + 4, 3, bgcolor = color.new(#000000, 15), border_width = 0, frame_width = 1, frame_color = color.new(color.gray, 70))
+drawRow(int row, array<float> a, string nm, int tr, int bk, float sh, float sl) =>
     int n = a.size() / 4
     float hi = na
     float lo = na
     for k = 0 to n - 1
         float h = a.get(4 * k + 1)
-        float l = a.get(4 * k + 2)
         if not na(h)
             hi := na(hi) ? h : math.max(hi, h)
-            lo := na(lo) ? l : math.min(lo, l)
+            lo := na(lo) ? a.get(4 * k + 2) : math.min(lo, a.get(4 * k + 2))
     color tc = tr == 1 ? bullC : tr == -1 ? bearC : color.gray
-    string head = nm + " " + (tr == 1 ? "▲ UP" : tr == -1 ? "▼ DOWN" : "–") + (bk == 0 ? "" : math.abs(bk) == 2 ? " · CHoCH" : " · BOS")
-    pn.cell(c0, 0, head, text_color = tc, text_size = size.tiny, text_halign = text.align_left)
-    if not pnMerged
-        pn.merge_cells(c0, 0, c0 + n - 1, 0)
-    float step = na(hi) or hi == lo ? 1.0 : (hi - lo) / pnR
+    pn.cell(0, row, nm, text_color = color.white, text_size = pnSz, text_halign = text.align_left)
+    pn.cell(1, row, (tr == 1 ? "▲ UP" : tr == -1 ? "▼ DOWN" : "–") + (bk == 0 ? "" : math.abs(bk) == 2 ? " CHoCH" : " BOS"), text_color = tc, text_size = pnSz, text_halign = text.align_left)
+    string bars = "▁▂▃▄▅▆▇█"
     for k = 0 to n - 1
         float o = a.get(4 * k)
-        float h = a.get(4 * k + 1)
-        float l = a.get(4 * k + 2)
         float c = a.get(4 * k + 3)
-        color cc = c >= o ? bullC : bearC
-        for r = 1 to pnR
-            float top = hi - (r - 1) * step
-            float bot = hi - r * step
-            bool inW = not na(h) and math.min(top, h) >= math.max(bot, l)
-            bool inB = not na(h) and math.min(top, math.max(o, c)) >= math.max(bot, math.min(o, c))
-            pn.cell(c0 + k, r, "", width = pnW, height = pnH, bgcolor = inB ? color.new(cc, 0) : inW ? color.new(cc, 65) : color.new(#000000, 100))
-    pn.cell(c0 + n, 0, "", width = pnW, height = pnH)
+        int lv = na(c) or na(hi) or hi == lo ? 0 : int(math.round((c - lo) / (hi - lo) * 7))
+        pn.cell(2 + k, row, na(c) ? " " : str.substring(bars, lv, lv + 1), text_color = c >= o ? bullC : bearC, text_size = pnSz)
+    pn.cell(2 + n, row, "H " + swTxt(sh) + "  L " + swTxt(sl), text_color = color.new(color.white, 30), text_size = pnSz, text_halign = text.align_left)
     true
 if pnOn and barstate.islast
-    int col = 0
-    if pnMode == "All side by side" or pnMode == "4H only"
-        drawMini(col, aPH, nmH, hTrend, hBK)
-        col += pnN + 1
-    if pnMode == "All side by side" or pnMode == "15m only"
-        drawMini(col, aPM, nmM, mTrend, mBK)
-        col += pnN + 1
-    if pnMode == "All side by side" or pnMode == "Chart timeframe only"
-        drawMini(col, aPL, nmL, lTrend, lBK)
-    pnMerged := true
+    int row = 0
+    if pnMode == "All (stacked)" or pnMode == "4H only"
+        drawRow(row, aPH, nmH, hTrend, hBK, hSH, hSL)
+        row += 1
+    if pnMode == "All (stacked)" or pnMode == "15m only"
+        drawRow(row, aPM, nmM, mTrend, mBK, mSH, mSL)
+        row += 1
+    if pnMode == "All (stacked)" or pnMode == "Chart timeframe only"
+        drawRow(row, aPL, nmL, lTrend, lBK, lSH, lSL)
 
 // ── Alerts ──────────────────────────────────────────────────────────────────
 alertcondition(bullConv > 0 or bearConv > 0, "New inverse FVG (IFVG)", "An FVG was closed through by the first candle to pass it: now an inverse FVG")
