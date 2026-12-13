@@ -279,6 +279,12 @@ var string sInfo = ""
 var string sLev = ""
 var int doneDay = na
 var box zBox = na
+var int nSet = 0
+var int nFill = 0
+var string lastT = "none yet"
+var int firstT = na
+if na(firstT)
+    firstT := time
 int today = dayofmonth(time, NY) + 100 * month(time, NY) + 10000 * year(time, NY)
 bool tradedToday = doneDay == today
 
@@ -305,6 +311,8 @@ if (bullBrk or bearBrk) and inWin and not na(brkFrom) and bar_index - brkFrom <=
         int agree = (trD == d ? 1 : 0) + (tr4h == d ? 1 : 0) + (tr15 == d ? 1 : 0)
         string orTxt = orDone ? "open candle " + arrow(int(math.sign(orC - orO))) + " · OR " + f2(orL) + "–" + f2(orH) : "OR still forming"
         sInfo := "BIAS  daily " + arrow(trD) + " · 4H " + arrow(tr4h) + " · 15m " + arrow(tr15) + " · " + str.tostring(agree) + "/3 agree with the trade\n" + orTxt + "\nSWEPT  " + sLev + " at " + str.format_time(time[bar_index - eb], "HH:mm", NY) + " (wick only, closed back)" + (eq ? "  · equal " + (d == 1 ? "lows" : "highs") + " ✓" : "") + "\nCHoCH  " + str.format_time(time, "HH:mm", NY) + " · fib 1 = " + f2(e)
+        nSet += 1
+        label.new(eb, e, "setup", style = d == 1 ? label.style_label_up : label.style_label_down, color = color.new(color.gray, 70), textcolor = color.white, size = size.tiny, tooltip = sInfo)
         box.delete(zBox)
         zBox := box.new(eb, sY - d * 0.618 * math.abs(sY - sX), bar_index + 5, sY - d * 0.79 * math.abs(sY - sX), border_color = color.new(zC, 50), bgcolor = color.new(zC, 88))
 
@@ -376,6 +384,8 @@ if justIn
     float lg = leg[1]
     float p0 = sY[1]
     doneDay := today
+    nFill += 1
+    lastT := str.format_time(time, "yyyy-MM-dd HH:mm", NY)
     fibL.clear()
     fibT.clear()
     array<float> lv = array.from(1.0, 0.79, 0.705, 0.618, 0.5, 0.262, 0.0, -0.5, -1.0)
@@ -406,3 +416,11 @@ if justOut and strategy.closedtrades > 0
         t.set_x(bar_index)
     stpLn.set_x2(bar_index)
     tgtLn.set_x2(bar_index)
+
+// status box: how much history is loaded and what the model did in it
+var table st = table.new(position.top_right, 1, 4, bgcolor = color.new(color.black, 80), border_width = 0)
+if barstate.islast
+    table.cell(st, 0, 0, "AMD OTE · 1m chart needed" + (timeframe.isminutes and timeframe.multiplier == 1 ? "" : "  ⚠ NOT 1m"), text_color = color.white, text_size = size.small, text_halign = text.align_left)
+    table.cell(st, 0, 1, "History loaded from " + str.format_time(firstT, "yyyy-MM-dd", NY), text_color = color.white, text_size = size.small, text_halign = text.align_left)
+    table.cell(st, 0, 2, "Setups " + str.tostring(nSet) + " · filled trades " + str.tostring(nFill), text_color = color.white, text_size = size.small, text_halign = text.align_left)
+    table.cell(st, 0, 3, "Last trade " + lastT + " (model fires ~2-4×/month)", text_color = color.white, text_size = size.small, text_halign = text.align_left)
