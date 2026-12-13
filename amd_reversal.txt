@@ -1,0 +1,403 @@
+//@version=6
+// ─────────────────────────────────────────────────────────────────────────────
+//  AMD Reversal (NQ / MNQ, use a 1-minute chart). Cole + Claude, 2026-12-13. Same rules as test #47 (.scripts/amd_reversal.py).
+//  A = liquidity level: overnight high / low (18:00–9:29 ET), a tight range (accumulation box), or a long-wick swing.
+//  M = manipulation: price runs the level. WICK SWEEP = no candle closes beyond it (best in the test). TRAP = 1–3 closes beyond, then back.
+//  D = a 1m CHoCH the other way whose leg extreme IS the sweep extreme (9:35–15:00 ET).
+//  Entry = limit in the golden zone (default 0.618), stop just beyond the sweep extreme, target = leg high / low.
+//  ★ confluence: wick sweep (not trap), SMT vs ES, 15m trend agrees. Test #47: wick sweeps +0.15 / +0.32 / +0.19R per trade
+//  (2023-24 / 2025 / 2026, 101 trades, about 2 a month). About 54 variants tried and not significant: a lead, not a proven edge.
+//  Every statement is on ONE line.
+// ─────────────────────────────────────────────────────────────────────────────
+indicator("AMD Reversal (NQ)", shorttitle = "AMD", overlay = true, max_bars_back = 500, max_lines_count = 300, max_labels_count = 300, max_boxes_count = 100)
+
+gS = "Setup"
+lenL  = input.int(5, "Swing strength (candles each side)", minval = 2, maxval = 20, group = gS)
+mMode = input.string("Wick sweep only (best in test #47)", "Manipulation counts as", options = ["Wick sweep only (best in test #47)", "Wick sweep or trap (close beyond, then back)"], group = gS)
+useON = input.bool(true, "Level: overnight high / low (18:00–9:29 ET)", group = gS)
+useBX = input.bool(true, "Level: tight range (accumulation box)", group = gS)
+useWK = input.bool(true, "Level: long-wick swing high / low", group = gS)
+boxN  = input.int(30, "Box length (candles)", minval = 10, maxval = 200, group = gS)
+boxT  = input.float(0.7, "Box is tight if its range ≤ this × the usual range", minval = 0.2, maxval = 1.5, step = 0.05, group = gS)
+boxM  = input.int(1000, "Usual range measured over (candles)", minval = 100, maxval = 4000, group = gS)
+wkPct = input.float(60, "Long wick = at least this % of the candle", minval = 30, maxval = 95, group = gS)
+tFrom = input.int(935, "CHoCH from (HHMM, New York)", group = gS)
+tTo   = input.int(1500, "CHoCH until (HHMM, New York)", group = gS)
+gZ = "Golden zone"
+entF  = input.float(0.618, "Entry level", options = [0.618, 0.705, 0.79], group = gZ, tooltip = "0.618 filled most often and did best in test #47 (0.79 = smaller stop but many more stop-outs).")
+waitN = input.int(60, "Cancel if not filled within (candles)", minval = 5, maxval = 240, group = gZ)
+pad   = input.float(2, "Stop beyond the sweep extreme (points)", minval = 0, group = gZ)
+showZ = input.bool(true, "Draw the 0.618–0.79 zone", group = gZ)
+gC = "Confluence"
+smtOn  = input.bool(true, "SMT vs second symbol", group = gC)
+smtSym = input.symbol("CME_MINI:ES1!", "SMT symbol", group = gC)
+tfT    = input.timeframe("15", "Trend timeframe (agrees = ★)", group = gC)
+gK = "Colours"
+bullC = input.color(#26a69a, "Bullish", group = gK)
+bearC = input.color(#ef5350, "Bearish", group = gK)
+lqC   = input.color(#90a4ae, "Liquidity levels", group = gK)
+zC    = input.color(#b39ddb, "Golden zone", group = gK)
+showLQ = input.bool(true, "Show liquidity levels (overnight, long-wick, box)", group = gK)
+
+// ── Time (New York) ──────────────────────────────────────────────────────────
+string NY = "America/New_York"
+int nyMin = hour(time, NY) * 60 + minute(time, NY)
+int hhmm = hour(time, NY) * 100 + minute(time, NY)
+bool rth = nyMin >= 570 and nyMin < 960
+bool onBar = nyMin >= 1080 or nyMin < 570
+
+// ── Liquidity levels ─────────────────────────────────────────────────────────
+var float onHb = na
+var float onLb = na
+var float onH = na
+var float onL = na
+var int onT = na
+if onBar and not onBar[1]
+    onHb := high
+    onLb := low
+    onT := time
+else if onBar
+    onHb := math.max(nz(onHb, high), high)
+    onLb := math.min(nz(onLb, low), low)
+if rth and not rth[1]
+    onH := onHb
+    onL := onLb
+float onLv = useON and rth ? onL : na
+float onHv = useON and rth ? onH : na
+
+float hiN = ta.highest(high, boxN)
+float loN = ta.lowest(low, boxN)
+float rr = hiN - loN
+float rmed = ta.median(rr, boxM)
+bool tight1 = not na(rmed[1]) and rr[1] <= boxT * rmed[1]
+float bxL = useBX and tight1 ? loN[1] : na
+float bxH = useBX and tight1 ? hiN[1] : na
+
+ph = ta.pivothigh(high, lenL, lenL)
+pl = ta.pivotlow(low, lenL, lenL)
+float rngP = high[lenL] - low[lenL]
+var float wkL = na
+var float wkH = na
+var int wkLT = na
+var int wkHT = na
+var int wkLhit = na
+var int wkHhit = na
+if not na(pl) and rngP > 0 and (math.min(open[lenL], close[lenL]) - low[lenL]) / rngP >= wkPct / 100
+    wkL := pl
+    wkLT := time[lenL]
+    wkLhit := na
+if not na(ph) and rngP > 0 and (high[lenL] - math.max(open[lenL], close[lenL])) / rngP >= wkPct / 100
+    wkH := ph
+    wkHT := time[lenL]
+    wkHhit := na
+if not na(wkL) and na(wkLhit) and low < wkL
+    wkLhit := bar_index
+if not na(wkL) and not na(wkLhit) and bar_index - wkLhit > 20
+    wkL := na
+    wkLhit := na
+if not na(wkH) and na(wkHhit) and high > wkH
+    wkHhit := bar_index
+if not na(wkH) and not na(wkHhit) and bar_index - wkHhit > 20
+    wkH := na
+    wkHhit := na
+float wkLv = useWK ? wkL : na
+float wkHv = useWK ? wkH : na
+
+// ── Manipulation tracker (long side; the short side passes mirrored prices) ──
+// Starts when the low first goes below the level. Tracks the extreme, counts closes below the level.
+// Type: SWEEP = no close below; TRAP = 1-3 closes below, then a close back above; "" = more than 3 closes below (real breakdown).
+manipF(float lo, float cl, float lev) =>
+    var bool act = false
+    var float rl = na
+    var float ext = na
+    var int extB = na
+    var int nb = 0
+    var bool back = false
+    var int lastB = na
+    if not act and not na(lev) and lo < lev and lo[1] >= lev
+        act := true
+        rl := lev
+        ext := lo
+        extB := bar_index
+        nb := 0
+        back := false
+        lastB := bar_index
+    else if act
+        if lo <= ext
+            ext := lo
+            extB := bar_index
+        if lo < rl
+            lastB := bar_index
+        if bar_index - lastB > 3
+            act := false
+    if act
+        if cl < rl
+            nb += 1
+            back := false
+        else if nb > 0
+            back := true
+        if nb > 3
+            act := false
+    string typ = nb == 0 ? "SWEEP" : nb <= 3 and back ? "TRAP" : ""
+    [ext, extB, typ]
+
+[bONe, bONb, bONt] = manipF(low, close, onLv)
+[sONe, sONb, sONt] = manipF(-high, -close, -onHv)
+[bBXe, bBXb, bBXt] = manipF(low, close, bxL)
+[sBXe, sBXb, sBXt] = manipF(-high, -close, -bxH)
+[bWKe, bWKb, bWKt] = manipF(low, close, wkLv)
+[sWKe, sWKb, sWKt] = manipF(-high, -close, -wkHv)
+
+// sweep candles (wick through a level, close back inside), for a small marker
+bool bSw = (not na(onLv) and low < onLv and close > onLv) or (not na(bxL) and low < bxL and close > bxL) or (not na(wkLv) and low < wkLv and close > wkLv)
+bool sSw = (not na(onHv) and high > onHv and close < onHv) or (not na(bxH) and high > bxH and close < bxH) or (not na(wkHv) and high > wkHv and close < wkHv)
+plotshape(showLQ and bSw, "Sell-side sweep", shape.triangleup, location.belowbar, color.new(bullC, 40), size = size.tiny)
+plotshape(showLQ and sSw, "Buy-side sweep", shape.triangledown, location.abovebar, color.new(bearC, 40), size = size.tiny)
+
+// ── Structure (chart timeframe): close beyond the last unbroken swing = break; one break per candle ──
+var float sh = na
+var float sl = na
+var int shI = na
+var int slI = na
+var bool shB = true
+var bool slB = true
+var int trend = 0
+var array<float> plP = array.new<float>()
+var array<int> plB = array.new<int>()
+var array<float> phP = array.new<float>()
+var array<int> phB = array.new<int>()
+if not na(ph)
+    sh := ph
+    shI := bar_index - lenL
+    shB := false
+    phP.push(ph)
+    phB.push(bar_index - lenL)
+    if phP.size() > 20
+        phP.shift()
+        phB.shift()
+if not na(pl)
+    sl := pl
+    slI := bar_index - lenL
+    slB := false
+    plP.push(pl)
+    plB.push(bar_index - lenL)
+    if plP.size() > 20
+        plP.shift()
+        plB.shift()
+int trPrev = trend
+bool upOK = not shB and close > sh
+bool dnOK = not slB and close < sl
+bool bullBrk = upOK and (not dnOK or close >= open)
+bool bearBrk = dnOK and not bullBrk
+int brkFrom = bullBrk ? shI : bearBrk ? slI : na
+if bullBrk
+    shB := true
+    trend := 1
+if bearBrk
+    slB := true
+    trend := -1
+
+// leg extreme between the broken swing and now (earliest bar on ties)
+legExt(bool isBull, int fromI) =>
+    int n = math.min(bar_index - fromI, 300)
+    float e = isBull ? low : high
+    int eb = bar_index
+    for k = 0 to n
+        float v = isBull ? low[k] : high[k]
+        if isBull ? v <= e : v >= e
+            e := v
+            eb := bar_index - k
+    [e, eb]
+
+// HTF trend (non-repainting: last finished candle)
+trendOf(int n) =>
+    var float h = na
+    var float l = na
+    var bool hb = true
+    var bool lb = true
+    var int t = 0
+    p1 = ta.pivothigh(high, n, n)
+    p2 = ta.pivotlow(low, n, n)
+    if not na(p1)
+        h := p1
+        hb := false
+    if not na(p2)
+        l := p2
+        lb := false
+    if not hb and close > h
+        hb := true
+        t := 1
+    if not lb and close < l
+        lb := true
+        t := -1
+    t[1]
+int trT = request.security(syminfo.tickerid, tfT, trendOf(5), lookahead = barmerge.lookahead_on)
+
+// SMT symbol lows / highs on the same timeframe
+[esL, esH] = request.security(smtSym, timeframe.period, [low, high])
+esMin(int b) =>
+    float m = na
+    for k = math.max(bar_index - b - 2, 0) to math.max(bar_index - b + 2, 0)
+        m := na(m) ? esL[k] : math.min(m, nz(esL[k], m))
+    m
+esMax(int b) =>
+    float m = na
+    for k = math.max(bar_index - b - 2, 0) to math.max(bar_index - b + 2, 0)
+        m := na(m) ? esH[k] : math.max(m, nz(esH[k], m))
+    m
+
+// ── Setup state ──────────────────────────────────────────────────────────────
+var int sDir = 0
+var float sX = na
+var float sY = na
+var int sB = na
+var float sATR = na
+var box zBox = na
+var line eLn = na
+var int pDir = 0
+var float pE = na
+var float pS = na
+var float pT = na
+var int pB = na
+var line pSL = na
+var line pTL = na
+float atr = ta.atr(14)
+bool inWin = hhmm >= tFrom and hhmm <= tTo
+bool allowTrap = mMode != "Wick sweep only (best in test #47)"
+
+pick(string t1, int b1, string t2, int b2, string t3, int b3, int eb) =>
+    string typ = ""
+    string lev = ""
+    if t1 != "" and b1 == eb
+        typ := t1
+        lev := "ON"
+    else if t2 != "" and b2 == eb
+        typ := t2
+        lev := "BOX"
+    else if t3 != "" and b3 == eb
+        typ := t3
+        lev := "WICK"
+    [typ, lev]
+
+bool newSetup = false
+if (bullBrk or bearBrk) and inWin and not na(brkFrom) and bar_index - brkFrom <= 300
+    int d = bullBrk ? 1 : -1
+    bool choch = trPrev == -d
+    [e, eb] = legExt(d == 1, brkFrom)
+    [typ, lev] = pick(d == 1 ? bONt : sONt, d == 1 ? bONb : sONb, d == 1 ? bBXt : sBXt, d == 1 ? bBXb : sBXb, d == 1 ? bWKt : sWKt, d == 1 ? bWKb : sWKb, eb)
+    bool okTyp = typ == "SWEEP" or (allowTrap and typ == "TRAP")
+    if choch and okTyp and pDir == 0
+        // SMT: the last swing (same side) before the leg; NQ and the SMT symbol disagree on making a new extreme
+        bool smt = false
+        if smtOn
+            array<float> P = d == 1 ? plP : phP
+            array<int> B = d == 1 ? plB : phB
+            int j = -1
+            for [i, b] in B
+                if b < eb - lenL and b >= eb - 60
+                    j := i
+            if j >= 0
+                bool nqNew = d == 1 ? e < P.get(j) : e > P.get(j)
+                float a1 = d == 1 ? esMin(eb) : esMax(eb)
+                float a0 = d == 1 ? esMin(B.get(j)) : esMax(B.get(j))
+                bool esNew = d == 1 ? a1 < a0 : a1 > a0
+                smt := not na(a1) and not na(a0) and nqNew != esNew
+        bool trOK = trT == d
+        int stars = (typ == "SWEEP" ? 1 : 0) + (smt ? 1 : 0) + (trOK ? 1 : 0)
+        string tag = (d == 1 ? "▲ AMD  " : "▼ AMD  ") + (typ == "SWEEP" ? "wick sweep" : "trap") + " · " + lev + (smt ? " · SMT" : "") + (trOK ? " · " + tfT + "m trend" : "") + "  " + str.repeat("★", stars)
+        color c = d == 1 ? bullC : bearC
+        label.new(eb, e, tag, style = d == 1 ? label.style_label_up : label.style_label_down, color = color.new(c, 15), textcolor = color.white, size = size.small)
+        sDir := d
+        sX := e
+        sY := d == 1 ? high : low
+        sB := bar_index
+        sATR := atr
+        newSetup := true
+        if showZ
+            box.delete(zBox)
+            zBox := box.new(eb, sY - d * 0.618 * math.abs(sY - sX), bar_index + 5, sY - d * 0.79 * math.abs(sY - sX), border_color = color.new(zC, 40), border_width = 1, bgcolor = color.new(zC, 85), text = "0.618–0.79", text_size = size.tiny, text_color = color.new(zC, 10), text_halign = text.align_right)
+        line.delete(eLn)
+        eLn := line.new(eb, sY - d * entF * math.abs(sY - sX), bar_index + 5, sY - d * entF * math.abs(sY - sX), color = color.new(zC, 0), width = 1, style = line.style_dashed)
+        alert("AMD " + (d == 1 ? "LONG" : "SHORT") + " setup (" + typ + " of " + lev + (smt ? ", SMT" : "") + ") · limit " + str.tostring(sY - d * entF * math.abs(sY - sX), format.mintick) + " · stop " + str.tostring(sX - d * pad, format.mintick) + " · " + syminfo.ticker, alert.freq_once_per_bar_close)
+
+// waiting for the golden-zone fill (same rules as the backtest)
+bool filled = false
+if sDir != 0 and not newSetup
+    float leg = math.abs(sY - sX)
+    float ent = sY - sDir * entF * leg
+    bool hit = sDir == 1 ? low <= ent : high >= ent
+    if hit
+        float stp = sX - sDir * pad
+        if math.abs(ent - stp) >= 4 and leg >= sATR
+            pDir := sDir
+            pE := ent
+            pS := stp
+            pT := sY
+            pB := bar_index
+            filled := true
+            color c = sDir == 1 ? bullC : bearC
+            pSL := line.new(bar_index, stp, bar_index + 30, stp, color = color.new(bearC, 20), width = 1)
+            pTL := line.new(bar_index, sY, bar_index + 30, sY, color = color.new(bullC, 20), width = 1)
+            label.new(bar_index, ent, "filled " + str.tostring(ent, format.mintick), style = sDir == 1 ? label.style_label_left : label.style_label_left, color = color.new(c, 60), textcolor = color.white, size = size.tiny)
+            alert("AMD " + (sDir == 1 ? "LONG" : "SHORT") + " filled at " + str.tostring(ent, format.mintick) + " · stop " + str.tostring(stp, format.mintick) + " · target " + str.tostring(sY, format.mintick) + " · " + syminfo.ticker, alert.freq_once_per_bar_close)
+        sDir := 0
+    else if (sDir == 1 ? bearBrk : bullBrk) or bar_index - sB > waitN or nyMin > 930 or (sDir == 1 ? low < sX : high > sX)
+        sDir := 0
+    else
+        sY := sDir == 1 ? math.max(sY, high) : math.min(sY, low)
+        if showZ and not na(zBox)
+            zBox.set_top(sDir == 1 ? sY - 0.618 * math.abs(sY - sX) : sY + 0.79 * math.abs(sY - sX))
+            zBox.set_bottom(sDir == 1 ? sY - 0.79 * math.abs(sY - sX) : sY + 0.618 * math.abs(sY - sX))
+            zBox.set_right(bar_index + 5)
+        if not na(eLn)
+            float en2 = sY - sDir * entF * math.abs(sY - sX)
+            eLn.set_xy1(eLn.get_x1(), en2)
+            eLn.set_xy2(bar_index + 5, en2)
+
+// open trade: stop first, then target, flat at 15:55
+if pDir != 0
+    bool stopHit = pDir == 1 ? low <= pS : high >= pS
+    bool tgtHit = bar_index > pB and (pDir == 1 ? high >= pT : low <= pT)
+    float risk = math.abs(pE - pS)
+    string res = ""
+    if stopHit
+        res := "−1R"
+    else if tgtHit
+        res := "+" + str.tostring(math.abs(pT - pE) / risk, "#.#") + "R"
+    else if nyMin >= 955 or not rth
+        res := str.tostring(pDir * (close - pE) / risk, "+#.#;−#.#") + "R (flat 15:55)"
+    if res != ""
+        label.new(bar_index, pDir == 1 ? high : low, res, style = pDir == 1 ? label.style_label_down : label.style_label_up, color = color.new(stopHit ? bearC : bullC, 30), textcolor = color.white, size = size.tiny)
+        pSL.set_x2(bar_index)
+        pTL.set_x2(bar_index)
+        pDir := 0
+
+// ── Liquidity lines (last bar only) ──────────────────────────────────────────
+var array<line> lqL = array.new<line>()
+var array<label> lqB = array.new<label>()
+var box bxBox = na
+lq(float y, int x, string txt, string st) =>
+    if not na(y) and not na(x)
+        lqL.push(line.new(x, y, time, y, xloc.bar_time, extend = extend.right, color = color.new(lqC, 30), width = 1, style = st))
+        lqB.push(label.new(time + 3 * timeframe.in_seconds() * 1000, y, txt, xloc.bar_time, style = label.style_none, textcolor = color.new(lqC, 10), size = size.tiny))
+    true
+if barstate.islast
+    for l in lqL
+        l.delete()
+    lqL.clear()
+    for b in lqB
+        b.delete()
+    lqB.clear()
+    box.delete(bxBox)
+    if showLQ
+        if useON and not na(onH)
+            lq(onH, onT, "ON high", line.style_dashed)
+            lq(onL, onT, "ON low", line.style_dashed)
+        if useWK
+            lq(wkH, wkHT, "LQ wick high", line.style_dotted)
+            lq(wkL, wkLT, "LQ wick low", line.style_dotted)
+        if useBX and rr <= boxT * rmed
+            bxBox := box.new(bar_index - boxN + 1, hiN, bar_index, loN, border_color = color.new(lqC, 50), border_style = line.style_dotted, bgcolor = color.new(lqC, 92), text = "accumulation", text_size = size.tiny, text_color = color.new(lqC, 20), text_halign = text.align_left, text_valign = text.align_top)
+
+alertcondition(newSetup, "AMD setup (sweep + CHoCH)", "AMD reversal setup: sweep + CHoCH, limit order in the golden zone")
+alertcondition(filled, "AMD golden-zone fill", "AMD setup filled in the golden zone")
