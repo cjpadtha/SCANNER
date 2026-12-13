@@ -5,9 +5,9 @@
 //  Indicator only: it never places orders. It marks each setup (hover = bias, opening range, level swept, confluence score),
 //  draws the golden zone, then on a fill a position box (green = entry→target, red = entry→stop), the fib ladder
 //  (1 = sweep, 0 = leg end; longs low→high, shorts high→low), and WIN / LOSS in R. Stats box top right. Use a 1-minute NQ/MNQ chart.
-//  Sequence: level → wick SWEEP (no close beyond) → 1m CHoCH whose leg extreme is the sweep (9:35–15:00 ET) → fill at fib .618
-//  → stop 2 pts beyond fib 1 → take profit by confluence score (equal level swept, 15m, 4H, daily agree): 3-4 → fib -0.5, 2 → fib 0,
-//  0-1 → fair price (RTH VWAP). One setup filled a day, flat 15:55. Every statement is on ONE line.
+//  Sequence: level → wick SWEEP (no close beyond) → 1m CHoCH whose leg extreme is the sweep (9:35–15:00 ET) → ENTRY at the CHoCH
+//  candle close (default; option: .618 golden-zone limit) → stop 2 pts beyond fib 1 → take profit 1.5R (default; 1-2R option).
+//  Grade A++ / A+ / A / B from equal level swept, FVG, and the 4-point confluence score (equal level, 15m, 4H, daily). One setup filled a day, flat 15:55. Every statement is on ONE line.
 //  Cole + Claude. Source: .scripts/pine/build.py (rules match .scripts/trade_cases.py and .scripts/amd_lenient.py).
 // ─────────────────────────────────────────────────────────────────────────────
 indicator("AMD Strict (NQ)", shorttitle = "AMD Strict", overlay = true, max_bars_back = 500, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500)
@@ -26,7 +26,10 @@ tTo   = input.int(1500, "CHoCH until (HHMM, New York)", group = gS)
 gT = "Entry / stop / target"
 entF  = input.float(0.618, "Entry fib", options = [0.618, 0.705, 0.79], group = gT)
 pad   = input.float(2, "Stop beyond fib 1 (points)", minval = 0, group = gT)
-tgtM  = input.string("Adaptive by confluence (default)", "Take profit", options = ["Adaptive by confluence (default)", "Fair price: VWAP if in front, else fib 0", "Fib 0 (leg end)", "Fib -0.5", "Fib -1", "2R"], group = gT, tooltip = "Adaptive: 3-4 confluences → fib -0.5 (past the leg), 2 → fib 0, 0-1 → fair price (VWAP). Backtest +0.40R/trade vs +0.23R fair price only (cut-offs chosen on the same data: a lead).")
+entM  = input.string("At the CHoCH close (best in backtest)", "Entry", options = ["At the CHoCH close (best in backtest)", "Golden zone limit (.618)"], group = gT, tooltip = "CHoCH close: Combine sim 82-85% pass / 0% blown (strict levels, 1-1.5R). Golden-zone limit: 73% / 0% with the adaptive TP, but it can miss clean moves and catch the bounce instead.")
+tgtMk = input.string("1.5R", "Take profit (CHoCH-close entry)", options = ["1R", "1.25R", "1.5R", "2R"], group = gT, tooltip = "Backtest 2023-26: 1R 60% won, 85% pass; 1.5R 50% won, 82% pass (and the safer one at bigger size).")
+tgtM  = input.string("Adaptive by confluence (default)", "Take profit (golden-zone entry)", options = ["Adaptive by confluence (default)", "Fair price: VWAP if in front, else fib 0", "Fib 0 (leg end)", "Fib -0.5", "Fib -1", "1R", "1.5R", "2R"], group = gT, tooltip = "Adaptive: 3-4 confluences -> fib -0.5, 2 -> fib 0, 0-1 -> fair price (VWAP).")
+bool mkt = entM == "At the CHoCH close (best in backtest)"
 waitN = input.int(60, "Cancel the limit after (candles)", minval = 5, maxval = 240, group = gT)
 gF = "Filters (off = all trades)"
 needEQ = input.bool(false, "Only equal highs / lows swept", group = gF, tooltip = "Backtest: with +0.24 / +0.37 / +0.36R (2023-24 / 2025 / 2026), without −0.32 / +0.17 / −0.52R (small n).")
@@ -326,7 +329,7 @@ tpFor(int d, float x, float y, float ent, float risk, int score) =>
     string why = ""
     float vw1 = vwapR[1]
     bool vIn = not na(vw1) and d * (vw1 - ent) >= 0.25 * risk
-    string mode = tgtM
+    string mode = mkt ? tgtMk : tgtM
     if mode == "Adaptive by confluence (default)"
         mode := score >= 3 ? "Fib -0.5" : score == 2 ? "Fib 0 (leg end)" : "Fair price: VWAP if in front, else fib 0"
         why := str.tostring(score) + "/4 confluences → "
@@ -339,9 +342,9 @@ tpFor(int d, float x, float y, float ent, float risk, int score) =>
     else if mode == "Fib -1"
         t := y + d * leg
         why += "fib -1"
-    else if mode == "2R"
-        t := ent + d * 2 * risk
-        why += "2R"
+    else if str.endswith(mode, "R")
+        t := ent + d * str.tonumber(str.replace(mode, "R", "")) * risk
+        why += mode + " (fixed)"
     else
         t := vIn ? vw1 : y
         why += vIn ? "fair price (RTH VWAP)" : "fib 0 (VWAP behind entry)"
@@ -406,12 +409,12 @@ if (bullBrk or bearBrk) and inWin and not na(brkFrom) and bar_index - brkFrom <=
         alert("AMD setup " + (d == 1 ? "LONG" : "SHORT") + " " + str.tostring(sScore) + "/4 · limit " + f2(sY - d * entF * math.abs(sY - sX)) + " · stop " + f2(e - d * pad), alert.freq_once_per_bar_close)
 
 // waiting for the golden-zone fill (limit from the previous candle's leg), then cancel rules, then update the leg end
-if sDir != 0 and not newSetup
+if sDir != 0 and (not newSetup or mkt)
     float leg = math.abs(sY - sX)
-    float ent = sY - sDir * entF * leg
+    float ent = mkt ? close : sY - sDir * entF * leg
     float stp = sX - sDir * pad
     float risk = math.abs(ent - stp)
-    bool hit = sDir == 1 ? low <= ent : high >= ent
+    bool hit = mkt or (sDir == 1 ? low <= ent : high >= ent)
     if hit and risk >= 4 and leg >= sATR
         [tg, why] = tpFor(sDir, sX, sY, ent, risk, sScore)
         tD := sDir
@@ -436,12 +439,12 @@ if sDir != 0 and not newSetup
             fibL.push(line.new(sB, y, bar_index + 1, y, color = color.new(c, r == entF ? 0 : 55), width = 1, style = r == entF ? line.style_solid : line.style_dotted))
             fibT.push(label.new(bar_index + 1, y, str.tostring(r), style = label.style_label_left, color = color(na), textcolor = color.new(c, 20), size = size.tiny))
         tGrade := gradeOf(sEq, sFvg, sScore)
-        string card = tGrade + "  " + (sDir == 1 ? "LONG " : "SHORT ") + str.format_time(time, "yyyy-MM-dd HH:mm", NY) + "\n" + sInfo + "\nENTRY  " + f2(ent) + " = fib " + str.tostring(entF) + " (golden zone) · " + (orDone ? (ent > orH ? "above OR" : ent < orL ? "below OR" : "inside OR") : "OR forming") + "\nSTOP  " + f2(stp) + " = fib 1 (sweep) " + (sDir == 1 ? "− " : "+ ") + str.tostring(pad) + " pts · risk " + str.tostring(risk, "#.##") + " pts\nTARGET  " + f2(tg) + " = " + why + "\nR:R  1 : " + str.tostring(math.abs(tg - ent) / risk, "#.##") + "\nVWAP " + f2(vwapR) + " · fib 0 " + f2(sY) + " · fib -0.5 " + f2(sY + sDir * 0.5 * leg)
+        string card = tGrade + "  " + (sDir == 1 ? "LONG " : "SHORT ") + str.format_time(time, "yyyy-MM-dd HH:mm", NY) + "\n" + sInfo + "\nENTRY  " + f2(ent) + (mkt ? " = CHoCH candle close" : " = fib " + str.tostring(entF) + " (golden zone)") + " · " + (orDone ? (ent > orH ? "above OR" : ent < orL ? "below OR" : "inside OR") : "OR forming") + "\nSTOP  " + f2(stp) + " = fib 1 (sweep) " + (sDir == 1 ? "− " : "+ ") + str.tostring(pad) + " pts · risk " + str.tostring(risk, "#.##") + " pts\nTARGET  " + f2(tg) + " = " + why + "\nR:R  1 : " + str.tostring(math.abs(tg - ent) / risk, "#.##") + "\nVWAP " + f2(vwapR) + " · fib 0 " + f2(sY) + " · fib -0.5 " + f2(sY + sDir * 0.5 * leg)
         label.new(bar_index, ent, (sDir == 1 ? "▲ " : "▼ ") + "1:" + str.tostring(math.abs(tg - ent) / risk, "#.#") + "  " + tGrade, style = sDir == 1 ? label.style_label_upper_right : label.style_label_lower_right, color = color.new(sDir == 1 ? bullC : bearC, 15), textcolor = color.white, size = size.small, tooltip = card)
         alert("AMD " + (sDir == 1 ? "LONG" : "SHORT") + " in golden zone " + f2(ent) + " · stop " + f2(stp) + " · target " + f2(tg) + " (" + why + ")", alert.freq_once_per_bar_close)
         box.delete(zBox)
         sDir := 0
-    else if (sDir == 1 ? bearBrk : bullBrk) or bar_index - sB > waitN or nyMin > 930
+    else if mkt or (sDir == 1 ? bearBrk : bullBrk) or bar_index - sB > waitN or nyMin > 930
         sDir := 0
         box.delete(zBox)
     else
@@ -463,7 +466,7 @@ if sDir != 0 and not newSetup
 
 // manage the paper position: stop first (also on the fill candle), target from the next candle, flat 15:55
 if tD != 0
-    bool stopHit = tD == 1 ? low <= tS : high >= tS
+    bool stopHit = (bar_index > tB or not mkt) and (tD == 1 ? low <= tS : high >= tS)
     bool tgtHit = bar_index > tB and (tD == 1 ? high >= tT : low <= tT)
     float r = na
     string how = ""
