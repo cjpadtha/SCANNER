@@ -311,7 +311,8 @@ tpFor(int d, float x, float y, float ent, float risk, int score) =>
     float leg = math.abs(y - x)
     float t = na
     string why = ""
-    bool vIn = not na(vwapR) and d * (vwapR - ent) >= 0.25 * risk
+    float vw1 = vwapR[1]
+    bool vIn = not na(vw1) and d * (vw1 - ent) >= 0.25 * risk
     string mode = tgtM
     if mode == "Adaptive by confluence (default)"
         mode := score >= 3 ? "Fib -0.5" : score == 2 ? "Fib 0 (leg end)" : "Fair price: VWAP if in front, else fib 0"
@@ -329,7 +330,7 @@ tpFor(int d, float x, float y, float ent, float risk, int score) =>
         t := ent + d * 2 * risk
         why += "2R"
     else
-        t := vIn ? vwapR : y
+        t := vIn ? vw1 : y
         why += vIn ? "fair price (RTH VWAP)" : "fib 0 (VWAP behind entry)"
     [t, why]
 
@@ -357,9 +358,9 @@ if (bullBrk or bearBrk) and inWin and not na(brkFrom) and bar_index - brkFrom <=
         sScore := (eq ? 1 : 0) + (tr15 == d ? 1 : 0) + (tr4h == d ? 1 : 0) + (trD == d ? 1 : 0)
         string orTxt = orDone ? "Open candle " + arrow(int(math.sign(orC - orO))) + " · OR " + f2(orL) + "–" + f2(orH) : "OR still forming"
         sInfo := "BIAS  daily " + arrow(trD) + " · 4H " + arrow(tr4h) + " · 15m " + arrow(tr15) + "\n" + orTxt + "\nSWEPT  " + lev + (d == 1 ? " low " : " high ") + f2(px) + " at " + str.format_time(time[bar_index - eb], "HH:mm", NY) + " (wick, closed back)\nEQUAL " + (d == 1 ? "LOWS" : "HIGHS") + " swept: " + (eq ? "yes ✓" : "no") + "\nCHoCH  " + str.format_time(time, "HH:mm", NY) + " · fib 1 = " + f2(e) + "\nCONFLUENCE SCORE  " + str.tostring(sScore) + "/4 (equal level, 15m, 4H, daily)"
-        label.new(eb, e, (d == 1 ? "▲ " : "▼ ") + "setup " + str.tostring(sScore) + "/4", style = d == 1 ? label.style_label_up : label.style_label_down, color = color.new(color.gray, 55), textcolor = color.white, size = size.tiny, tooltip = sInfo)
+        label.new(bar_index, e, (d == 1 ? "▲ " : "▼ ") + "setup " + str.tostring(sScore) + "/4", style = d == 1 ? label.style_label_up : label.style_label_down, color = color.new(color.gray, 55), textcolor = color.white, size = size.tiny, tooltip = sInfo)
         box.delete(zBox)
-        zBox := box.new(eb, sY - d * 0.618 * math.abs(sY - sX), bar_index + 5, sY - d * 0.79 * math.abs(sY - sX), border_color = color.new(zC, 50), bgcolor = color.new(zC, 88))
+        zBox := box.new(bar_index, sY - d * 0.618 * math.abs(sY - sX), bar_index + 5, sY - d * 0.79 * math.abs(sY - sX), border_color = color.new(zC, 50), bgcolor = color.new(zC, 88))
         alert("AMD setup " + (d == 1 ? "LONG" : "SHORT") + " " + str.tostring(sScore) + "/4 · limit " + f2(sY - d * entF * math.abs(sY - sX)) + " · stop " + f2(e - d * pad), alert.freq_once_per_bar_close)
 
 // waiting for the golden-zone fill (limit from the previous candle's leg), then cancel rules, then update the leg end
@@ -390,7 +391,7 @@ if sDir != 0 and not newSetup
         for r in array.from(1.0, 0.79, 0.705, 0.618, 0.5, 0.262, 0.0, -0.5, -1.0)
             float y = sY - sDir * r * leg
             color c = r >= 0.618 and r <= 0.79 ? zC : r <= 0 ? (sDir == 1 ? bullC : bearC) : fC
-            fibL.push(line.new(sEB, y, bar_index + 1, y, color = color.new(c, r == entF ? 0 : 55), width = 1, style = r == entF ? line.style_solid : line.style_dotted))
+            fibL.push(line.new(sB, y, bar_index + 1, y, color = color.new(c, r == entF ? 0 : 55), width = 1, style = r == entF ? line.style_solid : line.style_dotted))
             fibT.push(label.new(bar_index + 1, y, str.tostring(r), style = label.style_label_left, color = color(na), textcolor = color.new(c, 20), size = size.tiny))
         string card = (sDir == 1 ? "LONG " : "SHORT ") + str.format_time(time, "yyyy-MM-dd HH:mm", NY) + "\n" + sInfo + "\nENTRY  " + f2(ent) + " = fib " + str.tostring(entF) + " (golden zone) · " + (orDone ? (ent > orH ? "above OR" : ent < orL ? "below OR" : "inside OR") : "OR forming") + "\nSTOP  " + f2(stp) + " = fib 1 (sweep) " + (sDir == 1 ? "− " : "+ ") + str.tostring(pad) + " pts · risk " + str.tostring(risk, "#.##") + " pts\nTARGET  " + f2(tg) + " = " + why + "\nR:R  1 : " + str.tostring(math.abs(tg - ent) / risk, "#.##") + "\nVWAP " + f2(vwapR) + " · fib 0 " + f2(sY) + " · fib -0.5 " + f2(sY + sDir * 0.5 * leg)
         label.new(bar_index, ent, (sDir == 1 ? "▲ " : "▼ ") + "1:" + str.tostring(math.abs(tg - ent) / risk, "#.#") + "  " + str.tostring(sScore) + "/4", style = sDir == 1 ? label.style_label_upper_right : label.style_label_lower_right, color = color.new(sDir == 1 ? bullC : bearC, 15), textcolor = color.white, size = size.small, tooltip = card)
