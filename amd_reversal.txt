@@ -1,4 +1,5 @@
 //@version=6
+// SUPERSEDED 2026-12-13 by amd_strict.txt / amd_lenient.txt (live grade A++..B, position box, stats). Kept for reference only.
 // ─────────────────────────────────────────────────────────────────────────────
 //  AMD Reversal (NQ / MNQ, use a 1-minute chart). Cole + Claude, 2026-12-13. Same rules as test #47 (.scripts/amd_reversal.py).
 //  A = liquidity level: overnight high / low (18:00–9:29 ET), a tight range (accumulation box), or a long-wick swing.

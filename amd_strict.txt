@@ -269,6 +269,8 @@ f2(float v) => str.tostring(v, format.mintick)
 
 // ── Setup → golden-zone fill → position box (indicator only: no orders) ─────
 float atr = ta.atr(14)
+float a15e = request.security(syminfo.tickerid, "15", ta.atr(14)[1], lookahead = barmerge.lookahead_on)
+float bAvg = ta.sma(math.abs(close - open), 20)
 bool inWin = hhmm >= tFrom and hhmm <= tTo
 int today = dayofmonth(time, NY) + 100 * month(time, NY) + 10000 * year(time, NY)
 var int sDir = 0
@@ -279,6 +281,17 @@ var int sEB = na
 var float sATR = na
 var string sInfo = ""
 var int sScore = 0
+var bool sEq = false
+var bool sFvg = false
+var bool sDisp = false
+var label sLbl = na
+var string tGrade = ""
+var array<int> gW = array.new<int>(4, 0)
+var array<int> gL = array.new<int>(4, 0)
+var array<float> gR = array.new<float>(4, 0.0)
+gradeOf(bool eqv, bool fvg, int score) => eqv and fvg and score >= 3 ? "A++" : eqv and fvg ? "A+" : eqv or fvg ? "A" : "B"
+gIdx(string g) => g == "A++" ? 0 : g == "A+" ? 1 : g == "A" ? 2 : 3
+gradeTxt(string g) => "\nGRADE  " + g + "  (A++ = equal level + FVG + 3-4 confluences: +1.11R/trade, 63% won in backtest; A+ = equal level + FVG: +0.27R; A = one of them: −0.14R)"
 var box zBox = na
 var int doneDay = na
 var int nSet = 0
@@ -356,9 +369,38 @@ if (bullBrk or bearBrk) and inWin and not na(brkFrom) and bar_index - brkFrom <=
         sEB := eb
         sATR := atr
         sScore := (eq ? 1 : 0) + (tr15 == d ? 1 : 0) + (tr4h == d ? 1 : 0) + (trD == d ? 1 : 0)
+        int offE = bar_index - eb
+        float tolA = nz(a15e, 4 * atr)
+        bool tFvg = false
+        bool tBig = false
+        bool tDisp = false
+        int nRej = 0
+        if offE >= 2
+            for k = 0 to offE - 2
+                if d == 1 ? low[k] > high[k + 2] : high[k] < low[k + 2]
+                    tFvg := true
+                    if (d == 1 ? low[k] - high[k + 2] : low[k + 2] - high[k]) >= 0.25 * tolA
+                        tBig := true
+        if offE >= 1
+            for k = 0 to offE - 1
+                if d * (close[k] - open[k]) >= 2 * nz(bAvg[k + 1], 1e9)
+                    tDisp := true
+        int r0 = offE + lenL + 1
+        int r1 = math.min(offE + 240, 499)
+        if not na(px) and r0 <= r1
+            for k = r0 to r1
+                float ex = d == 1 ? low[k] : high[k]
+                float wk = d == 1 ? math.min(open[k], close[k]) - low[k] : high[k] - math.max(open[k], close[k])
+                if math.abs(ex - px) <= 0.15 * tolA and wk >= 0.5 * math.max(high[k] - low[k], syminfo.mintick)
+                    nRej += 1
+        string tagTxt = "\nTAGS (shown, not scored)\n· 1m FVG in the CHoCH leg: " + (tFvg ? "yes" + (tBig ? " (big)" : "") : "no") + "  [backtest: helped]\n· Displacement candle: " + (tDisp ? "yes" : "no") + "  [mixed]\n· Wick rejections at the level before the sweep: " + str.tostring(nRej) + "  [2+ did worse]"
         string orTxt = orDone ? "Open candle " + arrow(int(math.sign(orC - orO))) + " · OR " + f2(orL) + "–" + f2(orH) : "OR still forming"
-        sInfo := "BIAS  daily " + arrow(trD) + " · 4H " + arrow(tr4h) + " · 15m " + arrow(tr15) + "\n" + orTxt + "\nSWEPT  " + lev + (d == 1 ? " low " : " high ") + f2(px) + " at " + str.format_time(time[bar_index - eb], "HH:mm", NY) + " (wick, closed back)\nEQUAL " + (d == 1 ? "LOWS" : "HIGHS") + " swept: " + (eq ? "yes ✓" : "no") + "\nCHoCH  " + str.format_time(time, "HH:mm", NY) + " · fib 1 = " + f2(e) + "\nCONFLUENCE SCORE  " + str.tostring(sScore) + "/4 (equal level, 15m, 4H, daily)"
-        label.new(bar_index, e, (d == 1 ? "▲ " : "▼ ") + "setup " + str.tostring(sScore) + "/4", style = d == 1 ? label.style_label_up : label.style_label_down, color = color.new(color.gray, 55), textcolor = color.white, size = size.tiny, tooltip = sInfo)
+        sInfo := "BIAS  daily " + arrow(trD) + " · 4H " + arrow(tr4h) + " · 15m " + arrow(tr15) + "\n" + orTxt + "\nSWEPT  " + lev + (d == 1 ? " low " : " high ") + f2(px) + " at " + str.format_time(time[bar_index - eb], "HH:mm", NY) + " (wick, closed back)\nEQUAL " + (d == 1 ? "LOWS" : "HIGHS") + " swept: " + (eq ? "yes ✓" : "no") + "\nCHoCH  " + str.format_time(time, "HH:mm", NY) + " · fib 1 = " + f2(e) + "\nCONFLUENCE SCORE  " + str.tostring(sScore) + "/4 (equal level, 15m, 4H, daily)" + tagTxt
+        sEq := eq
+        sFvg := tFvg
+        sDisp := tDisp
+        string g0 = gradeOf(sEq, sFvg, sScore)
+        sLbl := label.new(bar_index, e, (d == 1 ? "▲ " : "▼ ") + g0 + " " + str.tostring(sScore) + "/4" + (sFvg ? " · FVG" : "") + (sDisp ? " · DISP" : ""), style = d == 1 ? label.style_label_up : label.style_label_down, color = color.new(g0 == "A++" ? color.orange : color.gray, g0 == "A++" ? 20 : 55), textcolor = color.white, size = size.tiny, tooltip = sInfo + gradeTxt(g0))
         box.delete(zBox)
         zBox := box.new(bar_index, sY - d * 0.618 * math.abs(sY - sX), bar_index + 5, sY - d * 0.79 * math.abs(sY - sX), border_color = color.new(zC, 50), bgcolor = color.new(zC, 88))
         alert("AMD setup " + (d == 1 ? "LONG" : "SHORT") + " " + str.tostring(sScore) + "/4 · limit " + f2(sY - d * entF * math.abs(sY - sX)) + " · stop " + f2(e - d * pad), alert.freq_once_per_bar_close)
@@ -393,8 +435,9 @@ if sDir != 0 and not newSetup
             color c = r >= 0.618 and r <= 0.79 ? zC : r <= 0 ? (sDir == 1 ? bullC : bearC) : fC
             fibL.push(line.new(sB, y, bar_index + 1, y, color = color.new(c, r == entF ? 0 : 55), width = 1, style = r == entF ? line.style_solid : line.style_dotted))
             fibT.push(label.new(bar_index + 1, y, str.tostring(r), style = label.style_label_left, color = color(na), textcolor = color.new(c, 20), size = size.tiny))
-        string card = (sDir == 1 ? "LONG " : "SHORT ") + str.format_time(time, "yyyy-MM-dd HH:mm", NY) + "\n" + sInfo + "\nENTRY  " + f2(ent) + " = fib " + str.tostring(entF) + " (golden zone) · " + (orDone ? (ent > orH ? "above OR" : ent < orL ? "below OR" : "inside OR") : "OR forming") + "\nSTOP  " + f2(stp) + " = fib 1 (sweep) " + (sDir == 1 ? "− " : "+ ") + str.tostring(pad) + " pts · risk " + str.tostring(risk, "#.##") + " pts\nTARGET  " + f2(tg) + " = " + why + "\nR:R  1 : " + str.tostring(math.abs(tg - ent) / risk, "#.##") + "\nVWAP " + f2(vwapR) + " · fib 0 " + f2(sY) + " · fib -0.5 " + f2(sY + sDir * 0.5 * leg)
-        label.new(bar_index, ent, (sDir == 1 ? "▲ " : "▼ ") + "1:" + str.tostring(math.abs(tg - ent) / risk, "#.#") + "  " + str.tostring(sScore) + "/4", style = sDir == 1 ? label.style_label_upper_right : label.style_label_lower_right, color = color.new(sDir == 1 ? bullC : bearC, 15), textcolor = color.white, size = size.small, tooltip = card)
+        tGrade := gradeOf(sEq, sFvg, sScore)
+        string card = tGrade + "  " + (sDir == 1 ? "LONG " : "SHORT ") + str.format_time(time, "yyyy-MM-dd HH:mm", NY) + "\n" + sInfo + "\nENTRY  " + f2(ent) + " = fib " + str.tostring(entF) + " (golden zone) · " + (orDone ? (ent > orH ? "above OR" : ent < orL ? "below OR" : "inside OR") : "OR forming") + "\nSTOP  " + f2(stp) + " = fib 1 (sweep) " + (sDir == 1 ? "− " : "+ ") + str.tostring(pad) + " pts · risk " + str.tostring(risk, "#.##") + " pts\nTARGET  " + f2(tg) + " = " + why + "\nR:R  1 : " + str.tostring(math.abs(tg - ent) / risk, "#.##") + "\nVWAP " + f2(vwapR) + " · fib 0 " + f2(sY) + " · fib -0.5 " + f2(sY + sDir * 0.5 * leg)
+        label.new(bar_index, ent, (sDir == 1 ? "▲ " : "▼ ") + "1:" + str.tostring(math.abs(tg - ent) / risk, "#.#") + "  " + tGrade, style = sDir == 1 ? label.style_label_upper_right : label.style_label_lower_right, color = color.new(sDir == 1 ? bullC : bearC, 15), textcolor = color.white, size = size.small, tooltip = card)
         alert("AMD " + (sDir == 1 ? "LONG" : "SHORT") + " in golden zone " + f2(ent) + " · stop " + f2(stp) + " · target " + f2(tg) + " (" + why + ")", alert.freq_once_per_bar_close)
         box.delete(zBox)
         sDir := 0
@@ -402,6 +445,16 @@ if sDir != 0 and not newSetup
         sDir := 0
         box.delete(zBox)
     else
+        bool nF = sDir == 1 ? low > high[2] : high < low[2]
+        bool nD = sDir * (close - open) >= 2 * nz(bAvg[1], 1e9)
+        if (nF and not sFvg) or (nD and not sDisp)
+            sFvg := sFvg or nF
+            sDisp := sDisp or nD
+            string g1 = gradeOf(sEq, sFvg, sScore)
+            sInfo += "\nUPDATE " + str.format_time(time, "HH:mm", NY) + ": " + (nF ? "new FVG " : "") + (nD ? "displacement candle" : "") + " → " + g1
+            label.set_text(sLbl, (sDir == 1 ? "▲ " : "▼ ") + g1 + " " + str.tostring(sScore) + "/4" + (sFvg ? " · FVG" : "") + (sDisp ? " · DISP" : ""))
+            label.set_color(sLbl, color.new(g1 == "A++" ? color.orange : color.gray, g1 == "A++" ? 20 : 55))
+            label.set_tooltip(sLbl, sInfo + gradeTxt(g1))
         sY := sDir == 1 ? math.max(sY, high) : math.min(sY, low)
         if not na(zBox)
             zBox.set_top(sDir == 1 ? sY - 0.618 * math.abs(sY - sX) : sY + 0.79 * math.abs(sY - sX))
@@ -431,6 +484,12 @@ if tD != 0
         t.set_x(bar_index)
     if not na(r)
         float rn = r - 0.5 / tR
+        int gi = gIdx(tGrade)
+        gR.set(gi, gR.get(gi) + rn)
+        if rn > 0
+            gW.set(gi, gW.get(gi) + 1)
+        else
+            gL.set(gi, gL.get(gi) + 1)
         sumR += rn
         if rn > 0
             nWin += 1
@@ -444,7 +503,7 @@ if tD != 0
 plotshape(newFill, "Fill", shape.circle, location.belowbar, color.new(zC, 0), size = size.tiny)
 
 // stats box
-var table st = table.new(position.top_right, 2, 7, bgcolor = color.new(color.black, 75), border_width = 0)
+var table st = table.new(position.top_right, 2, 11, bgcolor = color.new(color.black, 75), border_width = 0)
 if barstate.islast
     int n = nWin + nLoss
     table.cell(st, 0, 0, "AMD Strict" + (timeframe.isminutes and timeframe.multiplier == 1 ? "" : "  ⚠ use 1m"), text_color = color.white, text_size = size.small, text_halign = text.align_left)
@@ -461,3 +520,8 @@ if barstate.islast
     table.cell(st, 1, 5, grossL > 0 ? str.tostring(grossW / grossL, "#.##") : "–", text_color = color.white, text_size = size.small)
     table.cell(st, 0, 6, "Last fill", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
     table.cell(st, 1, 6, lastT, text_color = color.white, text_size = size.small)
+    for [k, g] in array.from("A++", "A+", "A", "B")
+        int w = gW.get(k)
+        int l = gL.get(k)
+        table.cell(st, 0, 7 + k, "Grade " + g, text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+        table.cell(st, 1, 7 + k, w + l > 0 ? str.tostring(w) + "W / " + str.tostring(l) + "L · " + str.tostring(gR.get(k), "+#.#;−#.#") + "R" : "–", text_color = color.white, text_size = size.small)
