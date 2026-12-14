@@ -290,7 +290,7 @@ var bool sDisp = false
 var label sLbl = na
 var string tGrade = ""
 var array<int> gW = array.new<int>(4, 0)
-var array<int> gL = array.new<int>(4, 0)
+var array<int> gLs = array.new<int>(4, 0)
 var array<float> gR = array.new<float>(4, 0.0)
 gradeOf(bool eqv, bool fvg, int score) => eqv and fvg and score >= 3 ? "A++" : eqv and fvg ? "A+" : eqv or fvg ? "A" : "B"
 gIdx(string g) => g == "A++" ? 0 : g == "A+" ? 1 : g == "A" ? 2 : 3
@@ -492,7 +492,7 @@ if tD != 0
         if rn > 0
             gW.set(gi, gW.get(gi) + 1)
         else
-            gL.set(gi, gL.get(gi) + 1)
+            gLs.set(gi, gLs.get(gi) + 1)
         sumR += rn
         if rn > 0
             nWin += 1
@@ -525,6 +525,6 @@ if barstate.islast
     table.cell(st, 1, 6, lastT, text_color = color.white, text_size = size.small)
     for [k, g] in array.from("A++", "A+", "A", "B")
         int w = gW.get(k)
-        int l = gL.get(k)
+        int l = gLs.get(k)
         table.cell(st, 0, 7 + k, "Grade " + g, text_color = color.silver, text_size = size.small, text_halign = text.align_left)
         table.cell(st, 1, 7 + k, w + l > 0 ? str.tostring(w) + "W / " + str.tostring(l) + "L · " + str.tostring(gR.get(k), "+#.#;−#.#") + "R" : "–", text_color = color.white, text_size = size.small)
