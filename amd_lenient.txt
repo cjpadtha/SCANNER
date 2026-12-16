@@ -7,7 +7,7 @@
 //  (1 = sweep, 0 = leg end; longs low→high, shorts high→low), and WIN / LOSS in R. Stats box top right. Use a 1-minute NQ/MNQ chart.
 //  Sequence: level → wick SWEEP (no close beyond) → 1m CHoCH whose leg extreme is the sweep (9:35–15:00 ET) → ENTRY at the CHoCH
 //  candle close (default; option: .618 golden-zone limit) → stop 2 pts beyond fib 1 → take profit 1.5R (default; 1-2R option).
-//  Grade A++ / A+ / A / B from equal level swept, FVG, and the 4-point confluence score (equal level, 15m, 4H, daily). 24h by default: every setup in each session (no cap by default) 18-20, 20-03, 03-06, 06-09:30, 9:30-16 ET, one at a time, flat 16:05. Every statement is on ONE line.
+//  Grade A++ / A+ / A / B from equal level swept, FVG, and the 4-point confluence score (equal level, 15m, 4H, daily). 24h by default: every setup in each session (no cap by default) 18-20, 20-03, 03-06, 06-09:30, 9:30-16 ET, overlapping positions allowed (every setup shown), flat 16:05. Every statement is on ONE line.
 //  Cole + Claude. Source: .scripts/pine/build.py (rules match .scripts/trade_cases.py and .scripts/amd_lenient.py).
 // ─────────────────────────────────────────────────────────────────────────────
 indicator("AMD Lenient (NQ)", shorttitle = "AMD Lenient", overlay = true, max_bars_back = 500, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500)
@@ -378,16 +378,15 @@ var int firstT = na
 if na(firstT)
     firstT := time
 bool tradedToday = cntDay == sessKey and dayCnt >= maxPD
-var int tD = 0
-var float tE = na
-var float tS = na
-var float tT = na
-var float tR = na
-var int tB = na
-var box pBox = na
-var box lBox = na
-var array<line> fibL = array.new<line>()
-var array<label> fibT = array.new<label>()
+var array<int> qD = array.new<int>()
+var array<float> qE = array.new<float>()
+var array<float> qS = array.new<float>()
+var array<float> qT = array.new<float>()
+var array<float> qR = array.new<float>()
+var array<int> qB = array.new<int>()
+var array<string> qG = array.new<string>()
+var array<box> qP = array.new<box>()
+var array<box> qL = array.new<box>()
 bool newSetup = false
 bool newFill = false
 
@@ -419,7 +418,7 @@ tpFor(int d, float x, float y, float ent, float risk, int score) =>
         why += vIn ? "fair price (RTH VWAP)" : "fib 0 (VWAP behind entry)"
     [t, why]
 
-if (bullBrk or bearBrk) and inWin and not na(brkFrom) and bar_index - brkFrom <= 300 and not tradedToday and tD == 0
+if (bullBrk or bearBrk) and inWin and not na(brkFrom) and bar_index - brkFrom <= 300 and not tradedToday
     int d = bullBrk ? 1 : -1
     [e, eb] = legExt(d == 1, brkFrom)
     [typ, lev, px] = pick(d == 1 ? bONt : sONt, d == 1 ? bONb : sONb, d == 1 ? bONl : -sONl, d == 1 ? bBXt : sBXt, d == 1 ? bBXb : sBXb, d == 1 ? bBXl : -sBXl, d == 1 ? bWKt : sWKt, d == 1 ? bWKb : sWKb, d == 1 ? bWKl : -sWKl, eb)
@@ -496,12 +495,6 @@ if sDir != 0 and (not newSetup or mkt)
     bool hit = mkt or (sDir == 1 ? low <= ent : high >= ent)
     if hit and risk >= 4 and leg >= sATR
         [tg, why] = tpFor(sDir, sX, sY, ent, risk, sScore)
-        tD := sDir
-        tE := ent
-        tS := stp
-        tT := tg
-        tR := risk
-        tB := bar_index
         if cntDay != sessKey
             cntDay := sessKey
             dayCnt := 0
@@ -511,15 +504,21 @@ if sDir != 0 and (not newSetup or mkt)
         lastT := str.format_time(time, "yyyy-MM-dd HH:mm", NY)
         color wc = color.new(bullC, 75)
         color lc = color.new(bearC, 75)
-        pBox := box.new(bar_index, tg, bar_index + 1, ent, border_color = color.new(bullC, 30), bgcolor = wc)
-        lBox := box.new(bar_index, ent, bar_index + 1, stp, border_color = color.new(bearC, 30), bgcolor = lc)
-        fibL.clear()
-        fibT.clear()
+        tGrade := gradeOf(sEq, sFvg, sScore)
+        qD.push(sDir)
+        qE.push(ent)
+        qS.push(stp)
+        qT.push(tg)
+        qR.push(risk)
+        qB.push(bar_index)
+        qG.push(tGrade)
+        qP.push(box.new(bar_index, tg, bar_index + 1, ent, border_color = color.new(bullC, 30), bgcolor = wc))
+        qL.push(box.new(bar_index, ent, bar_index + 1, stp, border_color = color.new(bearC, 30), bgcolor = lc))
         for r in array.from(1.0, 0.79, 0.705, 0.618, 0.5, 0.262, 0.0, -0.5, -1.0)
             float y = sY - sDir * r * leg
             color c = r >= 0.618 and r <= 0.79 ? zC : r <= 0 ? (sDir == 1 ? bullC : bearC) : fC
-            fibL.push(line.new(sB, y, bar_index + 1, y, color = color.new(c, r == entF ? 0 : 55), width = 1, style = r == entF ? line.style_solid : line.style_dotted))
-            fibT.push(label.new(bar_index + 1, y, str.tostring(r), style = label.style_label_left, color = color(na), textcolor = color.new(c, 20), size = size.tiny))
+            line.new(sB, y, bar_index + 30, y, color = color.new(c, r == entF ? 0 : 55), width = 1, style = r == entF ? line.style_solid : line.style_dotted)
+            label.new(bar_index + 30, y, str.tostring(r), style = label.style_label_left, color = color(na), textcolor = color.new(c, 20), size = size.tiny)
         tGrade := gradeOf(sEq, sFvg, sScore)
         string card = tGrade + "  " + (sDir == 1 ? "LONG " : "SHORT ") + str.format_time(time, "yyyy-MM-dd HH:mm", NY) + "\n" + sInfo + "\nENTRY  " + f2(ent) + (mkt ? " = CHoCH candle close" : " = fib " + str.tostring(entF) + " (golden zone)") + " · " + (orDone ? (ent > orH ? "above OR" : ent < orL ? "below OR" : "inside OR") : "OR forming") + "\nSTOP  " + f2(stp) + " = fib 1 (sweep) " + (sDir == 1 ? "− " : "+ ") + str.tostring(pad) + " pts · risk " + str.tostring(risk, "#.##") + " pts\nTARGET  " + f2(tg) + " = " + why + "\nR:R  1 : " + str.tostring(math.abs(tg - ent) / risk, "#.##") + "\nVWAP " + f2(vwapR) + " · fib 0 " + f2(sY) + " · fib -0.5 " + f2(sY + sDir * 0.5 * leg)
         label.new(bar_index, ent, (sDir == 1 ? "▲ " : "▼ ") + "1:" + str.tostring(math.abs(tg - ent) / risk, "#.#") + "  " + tGrade, style = sDir == 1 ? label.style_label_upper_right : label.style_label_lower_right, color = color.new(sDir == 1 ? bullC : bearC, 15), textcolor = color.white, size = size.small, tooltip = card)
@@ -546,44 +545,55 @@ if sDir != 0 and (not newSetup or mkt)
             zBox.set_bottom(sDir == 1 ? sY - 0.79 * math.abs(sY - sX) : sY + 0.618 * math.abs(sY - sX))
             zBox.set_right(bar_index + 5)
 
-// manage the paper position: stop first (also on the fill candle), target from the next candle, flat 15:55
-if tD != 0
-    bool stopHit = (bar_index > tB or not mkt) and (tD == 1 ? low <= tS : high >= tS)
-    bool tgtHit = bar_index > tB and (tD == 1 ? high >= tT : low <= tT)
-    float r = na
-    string how = ""
-    if stopHit
-        r := -1.0
-        how := "stop"
-    else if tgtHit
-        r := math.abs(tT - tE) / tR
-        how := "target"
-    else if s24 ? (nyMin >= 965 and nyMin < 1080) : (nyMin >= 955 or not rth)
-        r := tD * (close - tE) / tR
-        how := "15:55 close"
-    pBox.set_right(bar_index)
-    lBox.set_right(bar_index)
-    for l in fibL
-        l.set_x2(bar_index)
-    for t in fibT
-        t.set_x(bar_index)
-    if not na(r)
-        float rn = r - 0.5 / tR
-        int gi = gIdx(tGrade)
-        gR.set(gi, gR.get(gi) + rn)
-        if rn > 0
-            gW.set(gi, gW.get(gi) + 1)
-        else
-            gLs.set(gi, gLs.get(gi) + 1)
-        sumR += rn
-        if rn > 0
-            nWin += 1
-            grossW += rn
-        else
-            nLoss += 1
-            grossL -= rn
-        label.new(bar_index, tD == 1 ? (how == "stop" ? low : high) : (how == "stop" ? high : low), (rn > 0 ? "WIN " : "LOSS ") + str.tostring(rn, "+#.##;−#.##") + "R", style = (tD == 1) == (how == "stop") ? label.style_label_up : label.style_label_down, color = color.new(rn > 0 ? bullC : bearC, 10), textcolor = color.white, size = size.small, tooltip = how + " · after 0.5 pt costs")
-        tD := 0
+// manage every open paper position: stop first (also on the fill candle unless market entry), target from the next candle, flat at the close
+if qD.size() > 0
+    for i = qD.size() - 1 to 0
+        int d0 = qD.get(i)
+        float e0 = qE.get(i)
+        float s0 = qS.get(i)
+        float t0 = qT.get(i)
+        float r0 = qR.get(i)
+        int b0 = qB.get(i)
+        bool stopHit = (bar_index > b0 or not mkt) and (d0 == 1 ? low <= s0 : high >= s0)
+        bool tgtHit = bar_index > b0 and (d0 == 1 ? high >= t0 : low <= t0)
+        float r = na
+        string how = ""
+        if stopHit
+            r := -1.0
+            how := "stop"
+        else if tgtHit
+            r := math.abs(t0 - e0) / r0
+            how := "target"
+        else if s24 ? (nyMin >= 965 and nyMin < 1080) : (nyMin >= 955 or not rth)
+            r := d0 * (close - e0) / r0
+            how := "session close"
+        qP.get(i).set_right(bar_index)
+        qL.get(i).set_right(bar_index)
+        if not na(r)
+            float rn = r - 0.5 / r0
+            int gi = gIdx(qG.get(i))
+            gR.set(gi, gR.get(gi) + rn)
+            if rn > 0
+                gW.set(gi, gW.get(gi) + 1)
+            else
+                gLs.set(gi, gLs.get(gi) + 1)
+            sumR += rn
+            if rn > 0
+                nWin += 1
+                grossW += rn
+            else
+                nLoss += 1
+                grossL -= rn
+            label.new(bar_index, d0 == 1 ? (how == "stop" ? low : high) : (how == "stop" ? high : low), (rn > 0 ? "WIN " : "LOSS ") + str.tostring(rn, "+#.##;−#.##") + "R", style = (d0 == 1) == (how == "stop") ? label.style_label_up : label.style_label_down, color = color.new(rn > 0 ? bullC : bearC, 10), textcolor = color.white, size = size.small, tooltip = how + " · after 0.5 pt costs")
+            qD.remove(i)
+            qE.remove(i)
+            qS.remove(i)
+            qT.remove(i)
+            qR.remove(i)
+            qB.remove(i)
+            qG.remove(i)
+            qP.remove(i)
+            qL.remove(i)
 
 plotshape(newFill, "Fill", shape.circle, location.belowbar, color.new(zC, 0), size = size.tiny)
 

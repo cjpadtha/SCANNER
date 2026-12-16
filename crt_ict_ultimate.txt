@@ -1,7 +1,7 @@
 //@version=6
 // ─────────────────────────────────────────────────────────────────────────────
 //  ULTIMATE CRT + ICT + OTE (NQ / MNQ). Cole + Claude, 2026-12-16. Indicator only: it never places orders.
-//  Takes EVERY setup, 24h, in each session (ET): 18-20, 20-03, 03-06, 06-09:30, 9:30-16. One position at a time. Flat 16:05 (Topstep 16:10).
+//  Takes EVERY setup, 24h, in each session (ET): 18-20, 20-03, 03-06, 06-09:30, 9:30-16. Every setup is shown, overlapping positions allowed. Flat 16:05 (Topstep 16:10).
 //  9 trade types (entry = close of the signal candle, "insta take"):
 //   T1 SMT + open CRT · T2 BOS + displacement + FVG · T3 IFVG + BOS + key level · T4 Fib + key level + rejection · T5 CRT 50% of B + rejection / BOS
 //   T6 Daily trend + new CRT · T7 AMD + new CRT (A = tight accumulation candle) · T8 Liquidity sweep + SMT · T9 OTE (.618-.79) + any confluence
@@ -24,7 +24,7 @@ gT = "Orders"
 tgtM = input.string("1.5R", "Take profit", options = ["1R", "1.5R", "2R", "CRT other side (else 1.5R)"], group = gT)
 pad = input.float(2, "Stop beyond the swing (points)", minval = 0, group = gT)
 minRisk = input.float(4, "Min risk (points)", minval = 1, group = gT)
-maxRisk = input.float(60, "Max risk (points)", minval = 5, group = gT)
+maxRisk = input.float(1000, "Max risk (points)", minval = 5, group = gT)
 gY = "Trade types on / off"
 u1 = input.bool(true, "T1 SMT + open CRT", group = gY)
 u2 = input.bool(true, "T2 BOS + displacement + FVG", group = gY)
@@ -331,15 +331,15 @@ gradeOf(int p) => p >= 7 ? "A++" : p >= 5 ? "A+" : p >= 3 ? "A" : "B"
 gRank(string g) => g == "A++" ? 3 : g == "A+" ? 2 : g == "A" ? 1 : 0
 
 // ── Positions ────────────────────────────────────────────────────────────────
-var int tD = 0
-var float tE = na
-var float tSt = na
-var float tT = na
-var float tR = na
-var int tB = na
-var string tG = ""
-var box pBox = na
-var box lBox = na
+var array<int> qD = array.new<int>()
+var array<float> qE = array.new<float>()
+var array<float> qS = array.new<float>()
+var array<float> qT = array.new<float>()
+var array<float> qR = array.new<float>()
+var array<int> qB = array.new<int>()
+var array<string> qG = array.new<string>()
+var array<box> qP = array.new<box>()
+var array<box> qL = array.new<box>()
 var int cntKey = na
 var int nInS = 0
 var array<int> gWin = array.from(0, 0, 0, 0)
@@ -348,69 +348,81 @@ var array<float> gSum = array.from(0.0, 0.0, 0.0, 0.0)
 var int nSig = 0
 bool capHit = cntKey == sessKey and nInS >= maxPS
 
-if tD == 0 and okTime and not capHit and barstate.isconfirmed
-    int d = 0
-    if tyL != "" and (tyS == "" or ptsL >= ptsS)
-        d := 1
-    else if tyS != ""
-        d := -1
-    if d != 0
-        string ty = d == 1 ? tyL : tyS
-        int pts = d == 1 ? ptsL : ptsS
-        string tags = d == 1 ? tagL : tagS
-        string g = gradeOf(pts)
-        float ext = d == 1 ? math.min(lo10, keyLo ? swLoX : low) : math.max(hi10, keyHi ? swHiX : high)
-        float stp = ext - d * pad
-        float risk = math.abs(close - stp)
-        if risk >= minRisk and risk <= maxRisk and gRank(g) >= gRank(minG)
-            float rMul = tgtM == "1R" ? 1.0 : tgtM == "2R" ? 2.0 : 1.5
-            float tg = close + d * rMul * risk
-            if tgtM == "CRT other side (else 1.5R)" and crtD == d
-                float o = d == 1 ? crtH : crtL
-                tg := d * (o - close) >= 0.5 * risk ? o : tg
-            nSig += 1
-            tD := d
-            tE := close
-            tSt := stp
-            tT := tg
-            tR := risk
-            tB := bar_index
-            tG := g
-            if cntKey != sessKey
-                cntKey := sessKey
-                nInS := 0
-            nInS += 1
-            pBox := box.new(bar_index, tT, bar_index + 1, tE, border_color = color.new(bullC, 30), bgcolor = color.new(bullC, 78))
-            lBox := box.new(bar_index, tE, bar_index + 1, tSt, border_color = color.new(bearC, 30), bgcolor = color.new(bearC, 78))
-            string why = (d == 1 ? "LONG " : "SHORT ") + g + " · " + sessName + " · " + str.format_time(time, "yyyy-MM-dd HH:mm", NY) + "\nTypes: " + ty + "\nConfluence: " + tags + "(" + str.tostring(pts) + " pts)" + ((d == 1 ? keyLo : keyHi) ? "\nSwept: " + (d == 1 ? swLoN : swHiN) : "") + (crtD == d ? "\nCRT range " + f2(crtL) + " – " + f2(crtH) + " · B 50% " + f2(crtBm) : "") + "\nENTRY " + f2(tE) + " · STOP " + f2(tSt) + " (" + str.tostring(risk, "#.##") + " pts) · TARGET " + f2(tT) + " · R:R 1:" + str.tostring(math.abs(tT - tE) / risk, "#.##")
-            label.new(bar_index, d == 1 ? low : high, (d == 1 ? "▲ " : "▼ ") + g + " " + ty, style = d == 1 ? label.style_label_up : label.style_label_down, color = color.new(d == 1 ? bullC : bearC, g == "A++" ? 0 : g == "A+" ? 20 : g == "A" ? 45 : 65), textcolor = color.white, size = g == "A++" or g == "A+" ? size.small : size.tiny, tooltip = why)
-            alert("ULT " + g + (d == 1 ? " LONG " : " SHORT ") + ty + "entry " + f2(tE) + " stop " + f2(tSt) + " target " + f2(tT), alert.freq_once_per_bar_close)
-else if tD != 0
-    bool stopHit = bar_index > tB and (tD == 1 ? low <= tSt : high >= tSt)
-    bool tgtHit = bar_index > tB and (tD == 1 ? high >= tT : low <= tT)
-    float r = na
-    string how = ""
-    if stopHit
-        r := -1.0
-        how := "stop"
-    else if tgtHit
-        r := math.abs(tT - tE) / tR
-        how := "target"
-    else if flatNow
-        r := tD * (close - tE) / tR
-        how := "16:05 flat"
-    pBox.set_right(bar_index)
-    lBox.set_right(bar_index)
-    if not na(r)
-        float rn = r - 0.5 / tR
-        int gi = gRank(tG)
-        gSum.set(gi, gSum.get(gi) + rn)
-        if rn > 0
-            gWin.set(gi, gWin.get(gi) + 1)
-        else
-            gLoss.set(gi, gLoss.get(gi) + 1)
-        label.new(bar_index, tD == 1 ? (how == "stop" ? low : high) : (how == "stop" ? high : low), (rn > 0 ? "WIN " : "LOSS ") + str.tostring(rn, "+#.##;−#.##") + "R", style = (tD == 1) == (how == "stop") ? label.style_label_up : label.style_label_down, color = color.new(rn > 0 ? bullC : bearC, 10), textcolor = color.white, size = size.tiny, tooltip = tG + " · " + how + " · after 0.5 pt costs")
-        tD := 0
+if okTime and not capHit and barstate.isconfirmed
+    for d in array.from(1, -1)
+        if (d == 1 ? tyL : tyS) != ""
+            string ty = d == 1 ? tyL : tyS
+            int pts = d == 1 ? ptsL : ptsS
+            string tags = d == 1 ? tagL : tagS
+            string g = gradeOf(pts)
+            float ext = d == 1 ? math.min(lo10, keyLo ? swLoX : low) : math.max(hi10, keyHi ? swHiX : high)
+            float stp = ext - d * pad
+            float risk = math.abs(close - stp)
+            if risk >= minRisk and risk <= maxRisk and gRank(g) >= gRank(minG)
+                float rMul = tgtM == "1R" ? 1.0 : tgtM == "2R" ? 2.0 : 1.5
+                float tg = close + d * rMul * risk
+                if tgtM == "CRT other side (else 1.5R)" and crtD == d
+                    float o = d == 1 ? crtH : crtL
+                    tg := d * (o - close) >= 0.5 * risk ? o : tg
+                nSig += 1
+                qD.push(d)
+                qE.push(close)
+                qS.push(stp)
+                qT.push(tg)
+                qR.push(risk)
+                qB.push(bar_index)
+                qG.push(g)
+                if cntKey != sessKey
+                    cntKey := sessKey
+                    nInS := 0
+                nInS += 1
+                qP.push(box.new(bar_index, tg, bar_index + 1, close, border_color = color.new(bullC, 30), bgcolor = color.new(bullC, 78)))
+                qL.push(box.new(bar_index, close, bar_index + 1, stp, border_color = color.new(bearC, 30), bgcolor = color.new(bearC, 78)))
+                string why = (d == 1 ? "LONG " : "SHORT ") + g + " · " + sessName + " · " + str.format_time(time, "yyyy-MM-dd HH:mm", NY) + "\nTypes: " + ty + "\nConfluence: " + tags + "(" + str.tostring(pts) + " pts)" + ((d == 1 ? keyLo : keyHi) ? "\nSwept: " + (d == 1 ? swLoN : swHiN) : "") + (crtD == d ? "\nCRT range " + f2(crtL) + " – " + f2(crtH) + " · B 50% " + f2(crtBm) : "") + "\nENTRY " + f2(close) + " · STOP " + f2(stp) + " (" + str.tostring(risk, "#.##") + " pts) · TARGET " + f2(tg) + " · R:R 1:" + str.tostring(math.abs(tg - close) / risk, "#.##")
+                label.new(bar_index, d == 1 ? low : high, (d == 1 ? "▲ " : "▼ ") + g + " " + ty, style = d == 1 ? label.style_label_up : label.style_label_down, color = color.new(d == 1 ? bullC : bearC, g == "A++" ? 0 : g == "A+" ? 20 : g == "A" ? 45 : 65), textcolor = color.white, size = g == "A++" or g == "A+" ? size.small : size.tiny, tooltip = why)
+                alert("ULT " + g + (d == 1 ? " LONG " : " SHORT ") + ty + "entry " + f2(close) + " stop " + f2(stp) + " target " + f2(tg), alert.freq_once_per_bar_close)
+if qD.size() > 0
+    for i = qD.size() - 1 to 0
+        int d0 = qD.get(i)
+        float e0 = qE.get(i)
+        float s0 = qS.get(i)
+        float t0 = qT.get(i)
+        float r0 = qR.get(i)
+        int b0 = qB.get(i)
+        if bar_index > b0
+            bool stopHit = d0 == 1 ? low <= s0 : high >= s0
+            bool tgtHit = d0 == 1 ? high >= t0 : low <= t0
+            float r = na
+            string how = ""
+            if stopHit
+                r := -1.0
+                how := "stop"
+            else if tgtHit
+                r := math.abs(t0 - e0) / r0
+                how := "target"
+            else if flatNow
+                r := d0 * (close - e0) / r0
+                how := "16:05 flat"
+            qP.get(i).set_right(bar_index)
+            qL.get(i).set_right(bar_index)
+            if not na(r)
+                float rn = r - 0.5 / r0
+                int gi = gRank(qG.get(i))
+                gSum.set(gi, gSum.get(gi) + rn)
+                if rn > 0
+                    gWin.set(gi, gWin.get(gi) + 1)
+                else
+                    gLoss.set(gi, gLoss.get(gi) + 1)
+                label.new(bar_index, d0 == 1 ? (how == "stop" ? low : high) : (how == "stop" ? high : low), (rn > 0 ? "WIN " : "LOSS ") + str.tostring(rn, "+#.##;−#.##") + "R", style = (d0 == 1) == (how == "stop") ? label.style_label_up : label.style_label_down, color = color.new(rn > 0 ? bullC : bearC, 10), textcolor = color.white, size = size.tiny, tooltip = qG.get(i) + " · " + how + " · after 0.5 pt costs")
+                qD.remove(i)
+                qE.remove(i)
+                qS.remove(i)
+                qT.remove(i)
+                qR.remove(i)
+                qB.remove(i)
+                qG.remove(i)
+                qP.remove(i)
+                qL.remove(i)
 
 // ── Stats by grade ───────────────────────────────────────────────────────────
 var table st = table.new(position.top_right, 4, 7, bgcolor = color.new(color.black, 75), border_width = 0)

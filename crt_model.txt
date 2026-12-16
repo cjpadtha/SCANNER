@@ -22,7 +22,7 @@ wkMin = input.float(0, "Min rejection wick (% of B's range)", minval = 0, maxval
 nyOnly = input.bool(false, "New York session only (9:30-16:00 entries)", group = gS)
 inBody = input.bool(true, "B must close inside A's BODY (Cole's rule)", group = gS, tooltip = "On = B's close must be between A's open and close, not just inside A's wick. Backtest 1H: −0.04R → −0.01R (+0.04R with daily bias). 4H: +0.10R → +0.07R with half the trades.")
 farMin = input.float(25, "B must stay this far from A's other side (% of A)", minval = 0, maxval = 90, group = gS, tooltip = "Cole's rule: if B already got close to A's other side, it is not a CRT. 4H backtest: 0% → +0.07R, 25% → +0.10R (+0.02 / +0.19 / +0.18).")
-maxPD = input.int(5, "Max trades a day", minval = 1, maxval = 10, group = gS)
+maxPD = input.int(20, "Max trades a day (20 = no limit)", minval = 1, maxval = 20, group = gS)
 gK = "Look"
 bullC = input.color(#26a69a, "Long", group = gK)
 bearC = input.color(#ef5350, "Short", group = gK)
@@ -51,15 +51,15 @@ var float sStp = na
 var float sTgt = na
 var int sEnd = na
 var string sInfo = ""
-var int tD = 0
-var float tE = na
-var float tS2 = na
-var float tT = na
-var float tR = na
-var int tB = na
-var int tEnd = na
-var box pBox = na
-var box lBox = na
+var array<int> qD = array.new<int>()
+var array<float> qE = array.new<float>()
+var array<float> qS = array.new<float>()
+var array<float> qT = array.new<float>()
+var array<float> qR = array.new<float>()
+var array<int> qB = array.new<int>()
+var array<int> qX = array.new<int>()
+var array<box> qP = array.new<box>()
+var array<box> qL = array.new<box>()
 var int nSet = 0
 var int nFill = 0
 var int nWin = 0
@@ -75,7 +75,7 @@ bool okTime = not (nyMin >= 950 and nyMin < 1085) and (not nyOnly or (nyMin >= 5
 bool dayFull = cntDay == today and dayCnt >= maxPD
 
 // new CRT candle: check A / B
-if newC and not na(aH) and tD == 0
+if newC and not na(aH)
     float rngB = math.max(bH - bL, syminfo.mintick)
     bool up = bH > aH and bC < aH and bL >= aL
     bool dn = bL < aL and bC > aL and bH <= aH
@@ -104,59 +104,75 @@ if newC and not na(aH) and tD == 0
             sInfo := (d == 1 ? "LONG" : "SHORT") + " CRT · " + str.format_time(time, "yyyy-MM-dd HH:mm", NY) + "\nRange A: CRH " + f2(aH) + " · CRL " + f2(aL) + " · 50% " + f2(mid) + "\nENTRY " + f2(lim) + (entM == "At B's close (best in backtest)" ? " = B's close" : " = 50% of B's body") + "\nSTOP " + f2(stp) + " = B's wick " + (d == 1 ? "− " : "+ ") + str.tostring(pad) + " pts · risk " + str.tostring(risk, "#.##") + " pts\nTARGET " + f2(tg) + " = " + tgtM + " · R:R 1:" + str.tostring(math.abs(tg - lim) / risk, "#.##")
 
 // waiting for the entry
-if sDir != 0 and tD == 0
+if sDir != 0
     bool hit = entM == "At B's close (best in backtest)" or (sDir == -1 ? high >= sLim : low <= sLim)
     bool ranAway = sDir == -1 ? low <= sTgt : high >= sTgt
     if hit
-        tD := sDir
-        tE := sLim
-        tS2 := sStp
-        tT := sTgt
-        tR := math.abs(sLim - sStp)
-        tB := bar_index
-        tEnd := sEnd
+        float rk = math.abs(sLim - sStp)
+        qD.push(sDir)
+        qE.push(sLim)
+        qS.push(sStp)
+        qT.push(sTgt)
+        qR.push(rk)
+        qB.push(bar_index)
+        qX.push(sEnd)
         nFill += 1
         if cntDay != today
             cntDay := today
             dayCnt := 0
         dayCnt += 1
-        pBox := box.new(bar_index, tT, bar_index + 1, tE, border_color = color.new(bullC, 30), bgcolor = color.new(bullC, 75))
-        lBox := box.new(bar_index, tE, bar_index + 1, tS2, border_color = color.new(bearC, 30), bgcolor = color.new(bearC, 75))
-        label.new(bar_index, tE, (tD == 1 ? "▲ CRT 1:" : "▼ CRT 1:") + str.tostring(math.abs(tT - tE) / tR, "#.#"), style = tD == 1 ? label.style_label_upper_right : label.style_label_lower_right, color = color.new(tD == 1 ? bullC : bearC, 15), textcolor = color.white, size = size.small, tooltip = sInfo)
-        alert("CRT " + (tD == 1 ? "LONG" : "SHORT") + " entry " + f2(tE) + " · stop " + f2(tS2) + " · target " + f2(tT), alert.freq_once_per_bar_close)
+        qP.push(box.new(bar_index, sTgt, bar_index + 1, sLim, border_color = color.new(bullC, 30), bgcolor = color.new(bullC, 75)))
+        qL.push(box.new(bar_index, sLim, bar_index + 1, sStp, border_color = color.new(bearC, 30), bgcolor = color.new(bearC, 75)))
+        label.new(bar_index, sLim, (sDir == 1 ? "▲ CRT 1:" : "▼ CRT 1:") + str.tostring(math.abs(sTgt - sLim) / rk, "#.#"), style = sDir == 1 ? label.style_label_upper_right : label.style_label_lower_right, color = color.new(sDir == 1 ? bullC : bearC, 15), textcolor = color.white, size = size.small, tooltip = sInfo)
+        alert("CRT " + (sDir == 1 ? "LONG" : "SHORT") + " entry " + f2(sLim) + " · stop " + f2(sStp) + " · target " + f2(sTgt), alert.freq_once_per_bar_close)
         sDir := 0
     else if ranAway or time_close >= sEnd or flatNow
         sDir := 0
 
-// manage: stop first; exit by the end of candle C or 16:05 ET
-if tD != 0
-    bool mktE = entM == "At B's close (best in backtest)"
-    bool stopHit = (tD == 1 ? low <= tS2 : high >= tS2)
-    bool tgtHit = (bar_index > tB or mktE) and (tD == 1 ? high >= tT : low <= tT)
-    float r = na
-    string how = ""
-    if stopHit
-        r := -1.0
-        how := "stop"
-    else if tgtHit
-        r := math.abs(tT - tE) / tR
-        how := "target"
-    else if time_close >= tEnd or flatNow
-        r := tD * (close - tE) / tR
-        how := flatNow ? "16:05 flat" : "end of candle C"
-    pBox.set_right(bar_index)
-    lBox.set_right(bar_index)
-    if not na(r)
-        float rn = r - 0.5 / tR
-        sumR += rn
-        if rn > 0
-            nWin += 1
-            gW += rn
-        else
-            nLoss += 1
-            gL2 -= rn
-        label.new(bar_index, tD == 1 ? (how == "stop" ? low : high) : (how == "stop" ? high : low), (rn > 0 ? "WIN " : "LOSS ") + str.tostring(rn, "+#.##;−#.##") + "R", style = (tD == 1) == (how == "stop") ? label.style_label_up : label.style_label_down, color = color.new(rn > 0 ? bullC : bearC, 10), textcolor = color.white, size = size.small, tooltip = how + " · after 0.5 pt costs")
-        tD := 0
+// manage every open position: stop first (the entry bar is after B's close, so it counts); exit by the end of candle C or 16:05 ET
+bool mktE = entM == "At B's close (best in backtest)"
+if qD.size() > 0
+    for i = qD.size() - 1 to 0
+        int d0 = qD.get(i)
+        float e0 = qE.get(i)
+        float s0 = qS.get(i)
+        float t0 = qT.get(i)
+        float r0 = qR.get(i)
+        int b0 = qB.get(i)
+        bool stopHit = d0 == 1 ? low <= s0 : high >= s0
+        bool tgtHit = (bar_index > b0 or mktE) and (d0 == 1 ? high >= t0 : low <= t0)
+        float r = na
+        string how = ""
+        if stopHit
+            r := -1.0
+            how := "stop"
+        else if tgtHit
+            r := math.abs(t0 - e0) / r0
+            how := "target"
+        else if time_close >= qX.get(i) or flatNow
+            r := d0 * (close - e0) / r0
+            how := flatNow ? "16:05 flat" : "end of candle C"
+        qP.get(i).set_right(bar_index)
+        qL.get(i).set_right(bar_index)
+        if not na(r)
+            float rn = r - 0.5 / r0
+            sumR += rn
+            if rn > 0
+                nWin += 1
+                gW += rn
+            else
+                nLoss += 1
+                gL2 -= rn
+            label.new(bar_index, d0 == 1 ? (how == "stop" ? low : high) : (how == "stop" ? high : low), (rn > 0 ? "WIN " : "LOSS ") + str.tostring(rn, "+#.##;−#.##") + "R", style = (d0 == 1) == (how == "stop") ? label.style_label_up : label.style_label_down, color = color.new(rn > 0 ? bullC : bearC, 10), textcolor = color.white, size = size.small, tooltip = how + " · after 0.5 pt costs")
+            qD.remove(i)
+            qE.remove(i)
+            qS.remove(i)
+            qT.remove(i)
+            qR.remove(i)
+            qB.remove(i)
+            qX.remove(i)
+            qP.remove(i)
+            qL.remove(i)
 
 // stats box
 var table st = table.new(position.top_right, 2, 6, bgcolor = color.new(color.black, 75), border_width = 0)
