@@ -20,6 +20,7 @@ pad   = input.float(2, "Stop beyond B's wick (points)", minval = 0, group = gS)
 useB  = input.bool(false, "Only with the daily bias", group = gS, tooltip = "Daily bias = previous daily close above / below its 20-day average. Mixed in the backtest.")
 wkMin = input.float(0, "Min rejection wick (% of B's range)", minval = 0, maxval = 90, group = gS, tooltip = "0 = any. 40% was mixed in the backtest.")
 nyOnly = input.bool(false, "New York session only (9:30-16:00 entries)", group = gS)
+inBody = input.bool(true, "B must close inside A's BODY (Cole's rule)", group = gS, tooltip = "On = B's close must be between A's open and close, not just inside A's wick. Backtest 1H: −0.04R → −0.01R (+0.04R with daily bias). 4H: +0.10R → +0.07R with half the trades.")
 maxPD = input.int(5, "Max trades a day", minval = 1, maxval = 10, group = gS)
 gK = "Look"
 bullC = input.color(#26a69a, "Long", group = gK)
@@ -31,7 +32,7 @@ int nyMin = hour(time, NY) * 60 + minute(time, NY)
 f2(float v) => str.tostring(v, format.mintick)
 
 // last two COMPLETED CRT candles (A = [2], B = [1]); non-repainting
-[aH, aL, bO, bH, bL, bC, bT, cT] = request.security(syminfo.tickerid, crtTF, [high[2], low[2], open[1], high[1], low[1], close[1], time[1], time], lookahead = barmerge.lookahead_on)
+[aH, aL, aO, aC, bO, bH, bL, bC, bT, cT] = request.security(syminfo.tickerid, crtTF, [high[2], low[2], open[2], close[2], open[1], high[1], low[1], close[1], time[1], time], lookahead = barmerge.lookahead_on)
 int dBias = request.security(syminfo.tickerid, "D", close[1] > ta.sma(close, 20)[1] ? 1 : -1, lookahead = barmerge.lookahead_on)
 bool newC = ta.change(cT) != 0
 int cEnd = cT + timeframe.in_seconds(crtTF) * 1000
@@ -77,7 +78,8 @@ if newC and not na(aH) and tD == 0
     float rngB = math.max(bH - bL, syminfo.mintick)
     bool up = bH > aH and bC < aH and bL >= aL
     bool dn = bL < aL and bC > aL and bH <= aH
-    int d = up ? -1 : dn ? 1 : 0
+    bool bodyOk = not inBody or (bC > math.min(aO, aC) and bC < math.max(aO, aC))
+    int d = not bodyOk ? 0 : up ? -1 : dn ? 1 : 0
     float wk = d == -1 ? (bH - math.max(bO, bC)) / rngB : d == 1 ? (math.min(bO, bC) - bL) / rngB : 0.0
     if d != 0 and wk * 100 >= wkMin and (not useB or dBias == d) and okTime and not dayFull
         nSet += 1
