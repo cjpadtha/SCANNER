@@ -21,6 +21,7 @@ useB  = input.bool(false, "Only with the daily bias", group = gS, tooltip = "Dai
 wkMin = input.float(0, "Min rejection wick (% of B's range)", minval = 0, maxval = 90, group = gS, tooltip = "0 = any. 40% was mixed in the backtest.")
 nyOnly = input.bool(false, "New York session only (9:30-16:00 entries)", group = gS)
 inBody = input.bool(true, "B must close inside A's BODY (Cole's rule)", group = gS, tooltip = "On = B's close must be between A's open and close, not just inside A's wick. Backtest 1H: −0.04R → −0.01R (+0.04R with daily bias). 4H: +0.10R → +0.07R with half the trades.")
+farMin = input.float(25, "B must stay this far from A's other side (% of A)", minval = 0, maxval = 90, group = gS, tooltip = "Cole's rule: if B already got close to A's other side, it is not a CRT. 4H backtest: 0% → +0.07R, 25% → +0.10R (+0.02 / +0.19 / +0.18).")
 maxPD = input.int(5, "Max trades a day", minval = 1, maxval = 10, group = gS)
 gK = "Look"
 bullC = input.color(#26a69a, "Long", group = gK)
@@ -79,7 +80,9 @@ if newC and not na(aH) and tD == 0
     bool up = bH > aH and bC < aH and bL >= aL
     bool dn = bL < aL and bC > aL and bH <= aH
     bool bodyOk = not inBody or (bC > math.min(aO, aC) and bC < math.max(aO, aC))
-    int d = not bodyOk ? 0 : up ? -1 : dn ? 1 : 0
+    float rA = math.max(aH - aL, syminfo.mintick)
+    bool farOk = up ? (bL - aL) / rA * 100 >= farMin : dn ? (aH - bH) / rA * 100 >= farMin : false
+    int d = not bodyOk or not farOk ? 0 : up ? -1 : dn ? 1 : 0
     float wk = d == -1 ? (bH - math.max(bO, bC)) / rngB : d == 1 ? (math.min(bO, bC) - bL) / rngB : 0.0
     if d != 0 and wk * 100 >= wkMin and (not useB or dBias == d) and okTime and not dayFull
         nSet += 1
@@ -88,10 +91,10 @@ if newC and not na(aH) and tD == 0
         float lim = entM == "At B's close (best in backtest)" ? bC : (bO + bC) / 2
         float risk = math.abs(lim - stp)
         float tg = tgtM == "Opposite side of A" ? (d == -1 ? aL : aH) : tgtM == "A's 50%" ? mid : lim + d * (tgtM == "1R" ? 1.0 : 1.5) * risk
-        int x0 = bar_index - math.max(1, int(timeframe.in_seconds(crtTF) / timeframe.in_seconds()) * 2)
-        box.new(x0, aH, bar_index, aL, border_color = color.new(rngC, 40), bgcolor = color.new(rngC, 92), text = "CRT range (A)", text_size = size.tiny, text_color = color.new(rngC, 20), text_halign = text.align_left, text_valign = text.align_top)
-        line.new(x0, mid, bar_index + 10, mid, color = color.new(rngC, 30), style = line.style_dotted)
-        label.new(bar_index, d == -1 ? bH : bL, (d == -1 ? "▼ CRT sweep of CRH" : "▲ CRT sweep of CRL") + (dBias == d ? " · bias ✓" : ""), style = d == -1 ? label.style_label_down : label.style_label_up, color = color.new(color.gray, 50), textcolor = color.white, size = size.tiny, tooltip = "A: CRH " + f2(aH) + " · CRL " + f2(aL) + " · 50% " + f2(mid) + "\nB swept " + (d == -1 ? "CRH" : "CRL") + " to " + f2(d == -1 ? bH : bL) + " and closed back inside at " + f2(bC) + "\nRejection wick " + str.tostring(wk * 100, "#") + "% of B · daily bias " + (dBias == 1 ? "▲" : "▼"))
+        int aT = bT - timeframe.in_seconds(crtTF) * 1000
+        box.new(aT, aH, bT, aL, xloc = xloc.bar_time, border_color = color.new(rngC, 40), bgcolor = color.new(rngC, 92), text = "CRT range (A)", text_size = size.tiny, text_color = color.new(rngC, 20), text_halign = text.align_left, text_valign = text.align_top)
+        line.new(aT, mid, cEnd, mid, xloc = xloc.bar_time, color = color.new(rngC, 30), style = line.style_dotted)
+        label.new(bT, d == -1 ? bH : bL, xloc = xloc.bar_time, text = (d == -1 ? "▼ CRT sweep of CRH" : "▲ CRT sweep of CRL") + (dBias == d ? " · bias ✓" : ""), style = d == -1 ? label.style_label_down : label.style_label_up, color = color.new(color.gray, 50), textcolor = color.white, size = size.tiny, tooltip = "A: CRH " + f2(aH) + " · CRL " + f2(aL) + " · 50% " + f2(mid) + "\nB swept " + (d == -1 ? "CRH" : "CRL") + " to " + f2(d == -1 ? bH : bL) + " and closed back inside at " + f2(bC) + "\nRejection wick " + str.tostring(wk * 100, "#") + "% of B · daily bias " + (dBias == 1 ? "▲" : "▼"))
         if risk >= 4 and d * (tg - lim) > 0
             sDir := d
             sLim := lim
@@ -128,7 +131,7 @@ if sDir != 0 and tD == 0
 // manage: stop first; exit by the end of candle C or 16:05 ET
 if tD != 0
     bool mktE = entM == "At B's close (best in backtest)"
-    bool stopHit = (bar_index > tB or not mktE) and (tD == 1 ? low <= tS2 : high >= tS2)
+    bool stopHit = (tD == 1 ? low <= tS2 : high >= tS2)
     bool tgtHit = (bar_index > tB or mktE) and (tD == 1 ? high >= tT : low <= tT)
     float r = na
     string how = ""
