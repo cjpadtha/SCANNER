@@ -6,7 +6,7 @@
 //  Entry: at B's close (default, best in backtest) or a limit at 50% of B's body. Stop 2 pts beyond B's wick.
 //  Target: A's opposite side (default) or A's 50%, 1R, 1.5R. Exit by the end of candle C or 16:05 ET (Topstep flat 16:10).
 //  Backtest NQ 2023-26 (.scripts/crt.py): 4H, B-close entry, opposite-side target = +0.10R/trade (+0.03 / +0.08 / +0.28), 51% won,
-//  Combine sim 35% pass / 60% blown. 50%-body entry: negative on 1H, 4H and daily. 1H: about break-even. Treat it as context, not an edge.
+//  Combine sim 35% pass / 60% blown. 50%-body entry: negative on 1H, 4H and daily. 1H: about break-even. It marks every trade like the AMD models (entry, SL, TP, R:R, WIN / LOSS); the edge is small.
 //  Shows: range box with CRH / CRL / 50%, the sweep, a position box (green = target, red = stop), WIN / LOSS in R, stats box.
 //  Use a chart BELOW the CRT timeframe (1m-15m for 4H). Every statement is on ONE line.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -120,7 +120,7 @@ if sDir != 0 and tD == 0
         label.new(bar_index, tE, (tD == 1 ? "▲ CRT 1:" : "▼ CRT 1:") + str.tostring(math.abs(tT - tE) / tR, "#.#"), style = tD == 1 ? label.style_label_upper_right : label.style_label_lower_right, color = color.new(tD == 1 ? bullC : bearC, 15), textcolor = color.white, size = size.small, tooltip = sInfo)
         alert("CRT " + (tD == 1 ? "LONG" : "SHORT") + " entry " + f2(tE) + " · stop " + f2(tS2) + " · target " + f2(tT), alert.freq_once_per_bar_close)
         sDir := 0
-    else if ranAway or time >= sEnd or flatNow
+    else if ranAway or time_close >= sEnd or flatNow
         sDir := 0
 
 // manage: stop first; exit by the end of candle C or 16:05 ET
@@ -136,7 +136,7 @@ if tD != 0
     else if tgtHit
         r := math.abs(tT - tE) / tR
         how := "target"
-    else if time >= tEnd or flatNow
+    else if time_close >= tEnd or flatNow
         r := tD * (close - tE) / tR
         how := flatNow ? "16:05 flat" : "end of candle C"
     pBox.set_right(bar_index)
