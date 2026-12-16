@@ -298,6 +298,9 @@ var array<int> gW = array.new<int>(6, 0)
 var array<int> gLs = array.new<int>(6, 0)
 var array<float> gR = array.new<float>(6, 0.0)
 var int firstT = na
+var int dbCh = 0
+var int dbOk = 0
+var int dbShow = 0
 if na(firstT)
     firstT := time
 gName(int gi) => gi == 0 ? "A++" : gi == 1 ? "A+" : gi == 2 ? "A" : gi == 3 ? "B" : gi == 4 ? "C" : "against 4H"
@@ -316,7 +319,7 @@ tpFor(int d, float x, float y, float ent, float risk, int score) =>
     else if tgtM == "Fair price (RTH VWAP)"
         t := not na(vw1) and d * (vw1 - ent) >= 0.25 * risk ? vw1 : ent + d * risk
     else
-        t := ent + d * str.tonumber(str.replace(tgtM, "R", "")) * risk
+        t := ent + d * (tgtM == "1R" ? 1.0 : tgtM == "1.25R" ? 1.25 : tgtM == "1.5R" ? 1.5 : 2.0) * risk
     if d * (t - ent) < 0.25 * risk
         t := ent + d * risk
     t
@@ -366,6 +369,7 @@ if nD.size() > 0
 
 // new setup: 1m CHoCH whose leg extreme is a swept level (graded), or any CHoCH with the 4H trend (grade C extra, fills the session quota)
 if barstate.isconfirmed and (bullBrk or bearBrk) and inWin and not na(brkFrom) and bar_index - brkFrom <= 300
+    dbCh += 1
     int d = bullBrk ? 1 : -1
     [e, eb] = legExt(d == 1, brkFrom)
     [typ, lev, px] = pick(d == 1 ? bONt : sONt, d == 1 ? bONb : sONb, d == 1 ? bONl : -sONl, d == 1 ? bBXt : sBXt, d == 1 ? bBXb : sBXb, d == 1 ? bBXl : -sBXl, d == 1 ? bWKt : sWKt, d == 1 ? bWKb : sWKb, d == 1 ? bWKl : -sWKl, eb)
@@ -374,6 +378,7 @@ if barstate.isconfirmed and (bullBrk or bearBrk) and inWin and not na(brkFrom) a
     float y0 = d == 1 ? high : low
     float leg = math.abs(y0 - e)
     if trPrev == -d and (ENTRY_OTE or risk >= minRisk) and leg >= atr
+        dbOk += 1
         int offE = bar_index - eb
         float atrE = atr[offE]
         bool eq = false
@@ -403,6 +408,7 @@ if barstate.isconfirmed and (bullBrk or bearBrk) and inWin and not na(brkFrom) a
         bool show = gi <= 3 or (gi == 4 and showC and cCnt < maxC) or (gi == 5 and showX and cCnt < maxC)
         if show
             cCnt += 1
+            dbShow += 1
             string why = "AMD best" + "  " + gName(gi) + "  " + (d == 1 ? "LONG" : "SHORT") + "  " + str.format_time(time, "yyyy-MM-dd HH:mm", NY) + "\n" + (strictS ? "SWEPT  " + lev + (d == 1 ? " low " : " high ") + f2(px) + " at " + str.format_time(time[offE], "HH:mm", NY) + " (wick only, closed back)" : "EXTRA: no swept strict level (grade C fills the session; no tested edge)") + "\n1m CHoCH the other way at " + str.format_time(time, "HH:mm", NY) + "\nBIAS  4H " + arrow(tr4h) + (agree ? " ✓" : " ✗") + " · 15m " + arrow(tr15) + " · daily " + arrow(trD) + " · score " + str.tostring(score) + "/4\nEqual level: " + (eq ? "yes" : "no") + " · FVG in leg: " + (fvg ? "yes" : "no") + " · Displacement: " + (disp ? "yes" : "no")
             if ENTRY_OTE
                 nD.push(d)
@@ -458,7 +464,7 @@ if qD.size() > 0
             qL.remove(i)
 
 // stats by grade (A++ to B = tested setups; C / against 4H = extras)
-var table st = table.new(position.top_right, 4, 10, bgcolor = color.new(color.black, 75), border_width = 0)
+var table st = table.new(position.top_right, 4, 11, bgcolor = color.new(color.black, 75), border_width = 0)
 if barstate.islast
     table.cell(st, 0, 0, "AMD best" + (timeframe.isminutes and timeframe.multiplier == 1 ? "" : "  ⚠ use 1m"), text_color = color.white, text_size = size.small, text_halign = text.align_left)
     table.cell(st, 1, 0, "W / L", text_color = color.silver, text_size = size.small)
