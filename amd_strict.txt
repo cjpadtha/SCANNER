@@ -7,7 +7,7 @@
 //  (1 = sweep, 0 = leg end; longs low→high, shorts high→low), and WIN / LOSS in R. Stats box top right. Use a 1-minute NQ/MNQ chart.
 //  Sequence: level → wick SWEEP (no close beyond) → 1m CHoCH whose leg extreme is the sweep (9:35–15:00 ET) → ENTRY at the CHoCH
 //  candle close (default; option: .618 golden-zone limit) → stop 2 pts beyond fib 1 → take profit 1.5R (default; 1-2R option).
-//  Grade A++ / A+ / A / B from equal level swept, FVG, and the 4-point confluence score (equal level, 15m, 4H, daily). Up to 'Max trades a day' (one at a time), flat 15:55. Every statement is on ONE line.
+//  Grade A++ / A+ / A / B from equal level swept, FVG, and the 4-point confluence score (equal level, 15m, 4H, daily). 24h by default: every setup in each session (no cap by default) 18-20, 20-03, 03-06, 06-09:30, 9:30-16 ET, one at a time, flat 16:05. Every statement is on ONE line.
 //  Cole + Claude. Source: .scripts/pine/build.py (rules match .scripts/trade_cases.py and .scripts/amd_lenient.py).
 // ─────────────────────────────────────────────────────────────────────────────
 indicator("AMD Strict (NQ)", shorttitle = "AMD Strict", overlay = true, max_bars_back = 500, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500)
@@ -23,14 +23,14 @@ boxM  = input.int(1000, "Usual range measured over (candles)", minval = 100, max
 wkPct = input.float(60, "Long wick = at least this % of the candle", minval = 30, maxval = 95, group = gS)
 tFrom = input.int(935, "CHoCH from (HHMM, New York)", group = gS)
 tTo   = input.int(1500, "CHoCH until (HHMM, New York)", group = gS)
-s24   = input.bool(false, "24-hour mode (overnight setups too)", group = gS, tooltip = "Off = New York 9:35-15:00 (tested, profitable). On = 18:05-15:50 ET, flat 16:05 (Topstep flat by 16:10). Backtest 2023-26: overnight setups lost (Strict −0.11R/trade, Combine 2% pass / 96% blown with them).")
+s24   = input.bool(true, "24-hour mode (overnight setups too)", group = gS, tooltip = "Off = New York 9:35-15:00 (tested, profitable). On = 18:05-15:50 ET, flat 16:05 (Topstep flat by 16:10). Backtest 2023-26: overnight setups lost (Strict −0.11R/trade, Combine 2% pass / 96% blown with them).")
 gT = "Entry / stop / target"
 entF  = input.float(0.618, "Entry fib", options = [0.618, 0.705, 0.79], group = gT)
 pad   = input.float(2, "Stop beyond fib 1 (points)", minval = 0, group = gT)
 entM  = input.string("At the CHoCH close (best in backtest)", "Entry", options = ["At the CHoCH close (best in backtest)", "Golden zone limit (.618)"], group = gT, tooltip = "CHoCH close: Combine sim 82-85% pass / 0% blown (strict levels, 1-1.5R). Golden-zone limit: 73% / 0% with the adaptive TP, but it can miss clean moves and catch the bounce instead.")
 tgtMk = input.string("1.5R", "Take profit (CHoCH-close entry)", options = ["1R", "1.25R", "1.5R", "2R"], group = gT, tooltip = "Backtest 2023-26: 1R 60% won, 85% pass; 1.5R 50% won, 82% pass (and the safer one at bigger size).")
 tgtM  = input.string("Adaptive by confluence (default)", "Take profit (golden-zone entry)", options = ["Adaptive by confluence (default)", "Fair price: VWAP if in front, else fib 0", "Fib 0 (leg end)", "Fib -0.5", "Fib -1", "1R", "1.5R", "2R"], group = gT, tooltip = "Adaptive: 3-4 confluences -> fib -0.5, 2 -> fib 0, 0-1 -> fair price (VWAP).")
-maxPD = input.int(5, "Max trades a day", minval = 1, maxval = 10, group = gT, tooltip = "Strict, CHoCH-close entry: 1 a day 82% pass / 0% blown; up to 3 a day 80% / 0% ($250) and 87% / 12% ($400). Lenient: more than 1 a day was worse (22% pass / 39% blown). A new trade only after the last one closed.")
+maxPD = input.int(20, "Max trades per session (20 = no limit)", minval = 1, maxval = 20, group = gT, tooltip = "Sessions (ET): 18-20, 20-03, 03-06, 06-09:30, 9:30-16. One trade at a time. Strict, CHoCH-close entry: 1 a day 82% pass / 0% blown; up to 3 a day 80% / 0% ($250) and 87% / 12% ($400). Lenient: more than 1 a day was worse (22% pass / 39% blown). A new trade only after the last one closed.")
 bool mkt = entM == "At the CHoCH close (best in backtest)"
 waitN = input.int(60, "Cancel the limit after (candles)", minval = 5, maxval = 240, group = gT)
 gF = "Filters (off = all trades)"
@@ -279,6 +279,8 @@ float bAvg = ta.sma(math.abs(close - open), 20)
 bool inWin = s24 ? not (nyMin >= 950 and nyMin < 1085) : hhmm >= tFrom and hhmm <= tTo
 int tSess = s24 ? time + 6 * 3600000 : time
 int today = dayofmonth(tSess, NY) + 100 * month(tSess, NY) + 10000 * year(tSess, NY)
+int sessN = nyMin >= 1080 and nyMin < 1200 ? 1 : nyMin >= 1200 or nyMin < 180 ? 2 : nyMin < 360 ? 3 : nyMin < 570 ? 4 : 5
+int sessKey = today * 10 + sessN
 var int sDir = 0
 var float sX = na
 var float sY = na
@@ -312,7 +314,7 @@ var string lastT = "none yet"
 var int firstT = na
 if na(firstT)
     firstT := time
-bool tradedToday = cntDay == today and dayCnt >= maxPD
+bool tradedToday = cntDay == sessKey and dayCnt >= maxPD
 var int tD = 0
 var float tE = na
 var float tS = na
@@ -427,8 +429,8 @@ if sDir != 0 and (not newSetup or mkt)
         tT := tg
         tR := risk
         tB := bar_index
-        if cntDay != today
-            cntDay := today
+        if cntDay != sessKey
+            cntDay := sessKey
             dayCnt := 0
         dayCnt += 1
         nFill += 1
