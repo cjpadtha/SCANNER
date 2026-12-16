@@ -1,0 +1,171 @@
+//@version=6
+// ─────────────────────────────────────────────────────────────────────────────
+//  CANDLE RANGE THEORY (CRT) for NQ / MNQ. Cole + Claude, 2026-12-16. Indicator only: it never places orders.
+//  Candle A (higher timeframe, default 4H) = the range: CRH (high), CRL (low), 50% (equilibrium).
+//  Candle B wicks beyond ONE side of A and its body CLOSES back inside (turtle soup / manipulation). Trade toward the other side.
+//  Entry: at B's close (default, best in backtest) or a limit at 50% of B's body. Stop 2 pts beyond B's wick.
+//  Target: A's opposite side (default) or A's 50%, 1R, 1.5R. Exit by the end of candle C or 16:05 ET (Topstep flat 16:10).
+//  Backtest NQ 2023-26 (.scripts/crt.py): 4H, B-close entry, opposite-side target = +0.10R/trade (+0.03 / +0.08 / +0.28), 51% won,
+//  Combine sim 35% pass / 60% blown. 50%-body entry: negative on 1H, 4H and daily. 1H: about break-even. Treat it as context, not an edge.
+//  Shows: range box with CRH / CRL / 50%, the sweep, a position box (green = target, red = stop), WIN / LOSS in R, stats box.
+//  Use a chart BELOW the CRT timeframe (1m-15m for 4H). Every statement is on ONE line.
+// ─────────────────────────────────────────────────────────────────────────────
+indicator("CRT Model (NQ)", shorttitle = "CRT", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500)
+
+gS = "CRT setup"
+crtTF = input.timeframe("240", "CRT candle timeframe", options = ["60", "240", "D"], group = gS, tooltip = "4H tested best. 1H about break-even. Daily: too few trades to judge.")
+entM  = input.string("At B's close (best in backtest)", "Entry", options = ["At B's close (best in backtest)", "Limit at 50% of B's body"], group = gS, tooltip = "50% of B's body was negative on every timeframe in the backtest.")
+tgtM  = input.string("Opposite side of A", "Take profit", options = ["Opposite side of A", "A's 50%", "1R", "1.5R"], group = gS)
+pad   = input.float(2, "Stop beyond B's wick (points)", minval = 0, group = gS)
+useB  = input.bool(false, "Only with the daily bias", group = gS, tooltip = "Daily bias = previous daily close above / below its 20-day average. Mixed in the backtest.")
+wkMin = input.float(0, "Min rejection wick (% of B's range)", minval = 0, maxval = 90, group = gS, tooltip = "0 = any. 40% was mixed in the backtest.")
+nyOnly = input.bool(false, "New York session only (9:30-16:00 entries)", group = gS)
+maxPD = input.int(5, "Max trades a day", minval = 1, maxval = 10, group = gS)
+gK = "Look"
+bullC = input.color(#26a69a, "Long", group = gK)
+bearC = input.color(#ef5350, "Short", group = gK)
+rngC  = input.color(#90a4ae, "CRT range", group = gK)
+
+string NY = "America/New_York"
+int nyMin = hour(time, NY) * 60 + minute(time, NY)
+f2(float v) => str.tostring(v, format.mintick)
+
+// last two COMPLETED CRT candles (A = [2], B = [1]); non-repainting
+[aH, aL, bO, bH, bL, bC, bT, cT] = request.security(syminfo.tickerid, crtTF, [high[2], low[2], open[1], high[1], low[1], close[1], time[1], time], lookahead = barmerge.lookahead_on)
+int dBias = request.security(syminfo.tickerid, "D", close[1] > ta.sma(close, 20)[1] ? 1 : -1, lookahead = barmerge.lookahead_on)
+bool newC = ta.change(cT) != 0
+int cEnd = cT + timeframe.in_seconds(crtTF) * 1000
+
+// session day (Globex: 18:00 ET starts the next day)
+int tS = time + 6 * 3600000
+int today = dayofmonth(tS, NY) + 100 * month(tS, NY) + 10000 * year(tS, NY)
+var int cntDay = na
+var int dayCnt = 0
+
+// state
+var int sDir = 0
+var float sLim = na
+var float sStp = na
+var float sTgt = na
+var int sEnd = na
+var string sInfo = ""
+var int tD = 0
+var float tE = na
+var float tS2 = na
+var float tT = na
+var float tR = na
+var int tB = na
+var int tEnd = na
+var box pBox = na
+var box lBox = na
+var int nSet = 0
+var int nFill = 0
+var int nWin = 0
+var int nLoss = 0
+var float sumR = 0.0
+var float gW = 0.0
+var float gL2 = 0.0
+var int firstT = na
+if na(firstT)
+    firstT := time
+bool flatNow = nyMin >= 965 and nyMin < 1080
+bool okTime = not (nyMin >= 950 and nyMin < 1085) and (not nyOnly or (nyMin >= 570 and nyMin < 960))
+bool dayFull = cntDay == today and dayCnt >= maxPD
+
+// new CRT candle: check A / B
+if newC and not na(aH) and tD == 0
+    float rngB = math.max(bH - bL, syminfo.mintick)
+    bool up = bH > aH and bC < aH and bL >= aL
+    bool dn = bL < aL and bC > aL and bH <= aH
+    int d = up ? -1 : dn ? 1 : 0
+    float wk = d == -1 ? (bH - math.max(bO, bC)) / rngB : d == 1 ? (math.min(bO, bC) - bL) / rngB : 0.0
+    if d != 0 and wk * 100 >= wkMin and (not useB or dBias == d) and okTime and not dayFull
+        nSet += 1
+        float mid = (aH + aL) / 2
+        float stp = d == -1 ? bH + pad : bL - pad
+        float lim = entM == "At B's close (best in backtest)" ? bC : (bO + bC) / 2
+        float risk = math.abs(lim - stp)
+        float tg = tgtM == "Opposite side of A" ? (d == -1 ? aL : aH) : tgtM == "A's 50%" ? mid : lim + d * (tgtM == "1R" ? 1.0 : 1.5) * risk
+        int x0 = bar_index - math.max(1, int(timeframe.in_seconds(crtTF) / timeframe.in_seconds()) * 2)
+        box.new(x0, aH, bar_index, aL, border_color = color.new(rngC, 40), bgcolor = color.new(rngC, 92), text = "CRT range (A)", text_size = size.tiny, text_color = color.new(rngC, 20), text_halign = text.align_left, text_valign = text.align_top)
+        line.new(x0, mid, bar_index + 10, mid, color = color.new(rngC, 30), style = line.style_dotted)
+        label.new(bar_index, d == -1 ? bH : bL, (d == -1 ? "▼ CRT sweep of CRH" : "▲ CRT sweep of CRL") + (dBias == d ? " · bias ✓" : ""), style = d == -1 ? label.style_label_down : label.style_label_up, color = color.new(color.gray, 50), textcolor = color.white, size = size.tiny, tooltip = "A: CRH " + f2(aH) + " · CRL " + f2(aL) + " · 50% " + f2(mid) + "\nB swept " + (d == -1 ? "CRH" : "CRL") + " to " + f2(d == -1 ? bH : bL) + " and closed back inside at " + f2(bC) + "\nRejection wick " + str.tostring(wk * 100, "#") + "% of B · daily bias " + (dBias == 1 ? "▲" : "▼"))
+        if risk >= 4 and d * (tg - lim) > 0
+            sDir := d
+            sLim := lim
+            sStp := stp
+            sTgt := tg
+            sEnd := cEnd
+            sInfo := (d == 1 ? "LONG" : "SHORT") + " CRT · " + str.format_time(time, "yyyy-MM-dd HH:mm", NY) + "\nRange A: CRH " + f2(aH) + " · CRL " + f2(aL) + " · 50% " + f2(mid) + "\nENTRY " + f2(lim) + (entM == "At B's close (best in backtest)" ? " = B's close" : " = 50% of B's body") + "\nSTOP " + f2(stp) + " = B's wick " + (d == 1 ? "− " : "+ ") + str.tostring(pad) + " pts · risk " + str.tostring(risk, "#.##") + " pts\nTARGET " + f2(tg) + " = " + tgtM + " · R:R 1:" + str.tostring(math.abs(tg - lim) / risk, "#.##")
+
+// waiting for the entry
+if sDir != 0 and tD == 0
+    bool hit = entM == "At B's close (best in backtest)" or (sDir == -1 ? high >= sLim : low <= sLim)
+    bool ranAway = sDir == -1 ? low <= sTgt : high >= sTgt
+    if hit
+        tD := sDir
+        tE := sLim
+        tS2 := sStp
+        tT := sTgt
+        tR := math.abs(sLim - sStp)
+        tB := bar_index
+        tEnd := sEnd
+        nFill += 1
+        if cntDay != today
+            cntDay := today
+            dayCnt := 0
+        dayCnt += 1
+        pBox := box.new(bar_index, tT, bar_index + 1, tE, border_color = color.new(bullC, 30), bgcolor = color.new(bullC, 75))
+        lBox := box.new(bar_index, tE, bar_index + 1, tS2, border_color = color.new(bearC, 30), bgcolor = color.new(bearC, 75))
+        label.new(bar_index, tE, (tD == 1 ? "▲ CRT 1:" : "▼ CRT 1:") + str.tostring(math.abs(tT - tE) / tR, "#.#"), style = tD == 1 ? label.style_label_upper_right : label.style_label_lower_right, color = color.new(tD == 1 ? bullC : bearC, 15), textcolor = color.white, size = size.small, tooltip = sInfo)
+        alert("CRT " + (tD == 1 ? "LONG" : "SHORT") + " entry " + f2(tE) + " · stop " + f2(tS2) + " · target " + f2(tT), alert.freq_once_per_bar_close)
+        sDir := 0
+    else if ranAway or time >= sEnd or flatNow
+        sDir := 0
+
+// manage: stop first; exit by the end of candle C or 16:05 ET
+if tD != 0
+    bool mktE = entM == "At B's close (best in backtest)"
+    bool stopHit = (bar_index > tB or not mktE) and (tD == 1 ? low <= tS2 : high >= tS2)
+    bool tgtHit = (bar_index > tB or mktE) and (tD == 1 ? high >= tT : low <= tT)
+    float r = na
+    string how = ""
+    if stopHit
+        r := -1.0
+        how := "stop"
+    else if tgtHit
+        r := math.abs(tT - tE) / tR
+        how := "target"
+    else if time >= tEnd or flatNow
+        r := tD * (close - tE) / tR
+        how := flatNow ? "16:05 flat" : "end of candle C"
+    pBox.set_right(bar_index)
+    lBox.set_right(bar_index)
+    if not na(r)
+        float rn = r - 0.5 / tR
+        sumR += rn
+        if rn > 0
+            nWin += 1
+            gW += rn
+        else
+            nLoss += 1
+            gL2 -= rn
+        label.new(bar_index, tD == 1 ? (how == "stop" ? low : high) : (how == "stop" ? high : low), (rn > 0 ? "WIN " : "LOSS ") + str.tostring(rn, "+#.##;−#.##") + "R", style = (tD == 1) == (how == "stop") ? label.style_label_up : label.style_label_down, color = color.new(rn > 0 ? bullC : bearC, 10), textcolor = color.white, size = size.small, tooltip = how + " · after 0.5 pt costs")
+        tD := 0
+
+// stats box
+var table st = table.new(position.top_right, 2, 6, bgcolor = color.new(color.black, 75), border_width = 0)
+if barstate.islast
+    int n = nWin + nLoss
+    table.cell(st, 0, 0, "CRT " + crtTF + (timeframe.in_seconds() >= timeframe.in_seconds(crtTF) ? "  ⚠ use a lower chart timeframe" : ""), text_color = color.white, text_size = size.small, text_halign = text.align_left)
+    table.cell(st, 1, 0, "", text_size = size.small)
+    table.cell(st, 0, 1, "Loaded from", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(st, 1, 1, str.format_time(firstT, "yyyy-MM-dd", NY), text_color = color.white, text_size = size.small)
+    table.cell(st, 0, 2, "Setups / entries", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(st, 1, 2, str.tostring(nSet) + " / " + str.tostring(nFill), text_color = color.white, text_size = size.small)
+    table.cell(st, 0, 3, "Won / lost", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(st, 1, 3, str.tostring(nWin) + " / " + str.tostring(nLoss) + (n > 0 ? "  (" + str.tostring(100.0 * nWin / n, "#") + "%)" : ""), text_color = color.white, text_size = size.small)
+    table.cell(st, 0, 4, "Total / avg R", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(st, 1, 4, str.tostring(sumR, "+#.##;−#.##") + " / " + (n > 0 ? str.tostring(sumR / n, "+#.##;−#.##") : "–"), text_color = sumR >= 0 ? bullC : bearC, text_size = size.small)
+    table.cell(st, 0, 5, "Profit factor", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(st, 1, 5, gL2 > 0 ? str.tostring(gW / gL2, "#.##") : "–", text_color = color.white, text_size = size.small)

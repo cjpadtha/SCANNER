@@ -23,6 +23,7 @@ boxM  = input.int(1000, "Usual range measured over (candles)", minval = 100, max
 wkPct = input.float(60, "Long wick = at least this % of the candle", minval = 30, maxval = 95, group = gS)
 tFrom = input.int(935, "CHoCH from (HHMM, New York)", group = gS)
 tTo   = input.int(1500, "CHoCH until (HHMM, New York)", group = gS)
+s24   = input.bool(false, "24-hour mode (overnight setups too)", group = gS, tooltip = "Off = New York 9:35-15:00 (tested, profitable). On = 18:05-15:50 ET, flat 16:05 (Topstep flat by 16:10). Backtest 2023-26: overnight setups lost (Strict −0.11R/trade, Combine 2% pass / 96% blown with them).")
 gT = "Entry / stop / target"
 entF  = input.float(0.618, "Entry fib", options = [0.618, 0.705, 0.79], group = gT)
 pad   = input.float(2, "Stop beyond fib 1 (points)", minval = 0, group = gT)
@@ -338,8 +339,9 @@ retroSweep(int d, int eb, float lev) =>
 float atr = ta.atr(14)
 float a15e = request.security(syminfo.tickerid, "15", ta.atr(14)[1], lookahead = barmerge.lookahead_on)
 float bAvg = ta.sma(math.abs(close - open), 20)
-bool inWin = hhmm >= tFrom and hhmm <= tTo
-int today = dayofmonth(time, NY) + 100 * month(time, NY) + 10000 * year(time, NY)
+bool inWin = s24 ? not (nyMin >= 950 and nyMin < 1085) : hhmm >= tFrom and hhmm <= tTo
+int tSess = s24 ? time + 6 * 3600000 : time
+int today = dayofmonth(tSess, NY) + 100 * month(tSess, NY) + 10000 * year(tSess, NY)
 var int sDir = 0
 var float sX = na
 var float sY = na
@@ -522,7 +524,7 @@ if sDir != 0 and (not newSetup or mkt)
         alert("AMD " + (sDir == 1 ? "LONG" : "SHORT") + " in golden zone " + f2(ent) + " · stop " + f2(stp) + " · target " + f2(tg) + " (" + why + ")", alert.freq_once_per_bar_close)
         box.delete(zBox)
         sDir := 0
-    else if mkt or (sDir == 1 ? bearBrk : bullBrk) or bar_index - sB > waitN or nyMin > 930
+    else if mkt or (sDir == 1 ? bearBrk : bullBrk) or bar_index - sB > waitN or (s24 ? (nyMin >= 955 and nyMin < 1080) : nyMin > 930)
         sDir := 0
         box.delete(zBox)
     else
@@ -554,7 +556,7 @@ if tD != 0
     else if tgtHit
         r := math.abs(tT - tE) / tR
         how := "target"
-    else if nyMin >= 955 or not rth
+    else if s24 ? (nyMin >= 965 and nyMin < 1080) : (nyMin >= 955 or not rth)
         r := tD * (close - tE) / tR
         how := "15:55 close"
     pBox.set_right(bar_index)
