@@ -314,7 +314,7 @@ var string lastT = "none yet"
 var int firstT = na
 if na(firstT)
     firstT := time
-bool tradedToday = cntDay == sessKey and dayCnt >= maxPD
+bool tradedToday = not na(cntDay) and cntDay == sessKey and dayCnt >= maxPD
 var array<int> qD = array.new<int>()
 var array<float> qE = array.new<float>()
 var array<float> qS = array.new<float>()
@@ -422,7 +422,7 @@ if sDir != 0 and (not newSetup or mkt)
     bool hit = mkt or (sDir == 1 ? low <= ent : high >= ent)
     if hit and risk >= 4 and leg >= sATR
         [tg, why] = tpFor(sDir, sX, sY, ent, risk, sScore)
-        if cntDay != sessKey
+        if na(cntDay) or cntDay != sessKey
             cntDay := sessKey
             dayCnt := 0
         dayCnt += 1

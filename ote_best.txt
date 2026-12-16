@@ -398,7 +398,7 @@ if barstate.isconfirmed and (bullBrk or bearBrk) and inWin and not na(brkFrom) a
             gi := eq and fvg and score >= 3 ? 0 : eq and fvg ? 1 : eq or fvg ? 2 : 3
         else if agree
             gi := 4
-        if cKey != sessKey
+        if na(cKey) or cKey != sessKey
             cKey := sessKey
             cCnt := 0
         bool show = gi <= 3 or (gi == 4 and showC and cCnt < maxC) or (gi == 5 and showX and cCnt < maxC)

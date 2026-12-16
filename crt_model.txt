@@ -72,7 +72,7 @@ if na(firstT)
     firstT := time
 bool flatNow = nyMin >= 965 and nyMin < 1080
 bool okTime = not (nyMin >= 950 and nyMin < 1085) and (not nyOnly or (nyMin >= 570 and nyMin < 960))
-bool dayFull = cntDay == today and dayCnt >= maxPD
+bool dayFull = not na(cntDay) and cntDay == today and dayCnt >= maxPD
 
 // new CRT candle: check A / B
 if newC and not na(aH)
@@ -117,7 +117,7 @@ if sDir != 0
         qB.push(bar_index)
         qX.push(sEnd)
         nFill += 1
-        if cntDay != today
+        if na(cntDay) or cntDay != today
             cntDay := today
             dayCnt := 0
         dayCnt += 1

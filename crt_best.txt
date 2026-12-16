@@ -38,7 +38,7 @@ int sessN = nyMin >= 1080 and nyMin < 1200 ? 1 : nyMin >= 1200 or nyMin < 180 ? 
 int sessKey = (dayofmonth(tSess, NY) + 100 * month(tSess, NY) + 10000 * year(tSess, NY)) * 10 + sessN
 var int cKey = na
 var int cCnt = 0
-if cKey != sessKey
+if na(cKey) or cKey != sessKey
     cKey := sessKey
     cCnt := 0
 int dBias = request.security(syminfo.tickerid, "D", close[1] > ta.sma(close, 20)[1] ? 1 : -1, lookahead = barmerge.lookahead_on)
