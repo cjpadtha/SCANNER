@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Launch Scanner</title>
+<style>
+:root{--bg:#0e1116;--panel:#161b22;--line:#262d36;--tx:#e6edf3;--mut:#8b949e;--good:#3fb950;--bad:#f85149;--warn:#d29922;--acc:#58a6ff}
+@media (prefers-color-scheme: light){:root:not([data-theme="dark"]){--bg:#f6f8fa;--panel:#fff;--line:#d0d7de;--tx:#1f2328;--mut:#59636e;--good:#1a7f37;--bad:#cf222e;--warn:#9a6700;--acc:#0969da}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:12px 16px 40px}
+h1{font-size:18px;margin:4px 0 2px}
+h2{font-size:14px;margin:18px 0 6px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+.sub{color:var(--mut);font-size:12px;margin:0 0 10px}
+.banner{background:color-mix(in srgb,var(--warn) 15%,transparent);border:1px solid var(--warn);border-radius:8px;padding:8px 10px;font-size:12px;margin-bottom:10px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button{background:var(--panel);color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:6px 12px;font:inherit;cursor:pointer}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.chip{font-size:12px;padding:3px 8px;border-radius:999px;border:1px solid var(--line);background:var(--panel)}
+.chip b{font-weight:600}
+.ok{color:var(--good)}.err{color:var(--bad)}.wait{color:var(--warn)}.mut{color:var(--mut)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px}
+.card .k{font-size:11px;color:var(--mut)}.card .v{font-size:18px;font-weight:600}
+details{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-top:10px}
+summary{cursor:pointer;font-weight:600}
+label{display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:13px;padding:3px 0}
+input[type=number]{width:80px;background:var(--bg);color:var(--tx);border:1px solid var(--line);border-radius:4px;padding:3px 5px;font:inherit}
+.set{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:2px 20px;margin-top:6px}
+.tw{overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+table{border-collapse:collapse;width:100%;font-size:12px;white-space:nowrap}
+th,td{padding:5px 8px;border-bottom:1px solid var(--line);text-align:left}
+th{color:var(--mut);font-weight:500;position:sticky;top:0;background:var(--panel)}
+td.n{text-align:right;font-variant-numeric:tabular-nums}
+a{color:var(--acc);text-decoration:none}
+.tag{font-size:11px;padding:1px 6px;border-radius:4px;border:1px solid var(--line)}
+.tag.p{border-color:var(--good);color:var(--good)}.tag.f{border-color:var(--bad);color:var(--bad)}.tag.w{border-color:var(--warn);color:var(--warn)}
+.hint{font-size:12px;color:var(--mut)}
+</style>
+</head>
+<body>
+<main>
+<h1>Solana launch scanner (paper)</h1>
+<p class="sub">Finds new Solana pools within minutes of launch, runs safety checks, and paper-trades the ones that pass. A control group (tokens that failed the checks) gets the same rules, so you can see whether the checks help.</p>
+<div class="banner"><b>Paper only. No wallet, no real orders.</b> Most new tokens go to zero; insiders and bots buy before any public scanner sees them. Run this for at least a few hundred trades before trusting any number here. Scanning only runs while this tab is open.</div>
+
+<div class="row">
+  <button id="go" class="pri">Start scanning</button>
+  <button id="csv">Export CSV</button>
+  <button id="reset">Reset paper results</button>
+  <span class="chip">GeckoTerminal: <b id="sGT" class="mut">idle</b></span>
+  <span class="chip">RugCheck: <b id="sRC" class="mut">idle</b></span>
+  <span class="chip">DexScreener: <b id="sDS" class="mut">idle</b></span>
+</div>
+
+<h2>Paper results</h2>
+<div class="grid" id="stats"></div>
+<p class="hint" id="statNote"></p>
+
+<details>
+<summary>Settings (filters and paper rules)</summary>
+<div class="set" id="settings"></div>
+<p class="hint">Changes apply to new tokens only. Entry and exit prices include slippage and fees. Prices are checked about every 30 seconds, so fast wicks to the target or stop are missed, like they would be by hand.</p>
+</details>
+
+<h2>Open paper trades</h2>
+<div class="tw"><table><thead><tr><th>Group</th><th>Token</th><th>Age at entry</th><th class="n">Entry $</th><th class="n">Now %</th><th class="n">Held</th><th>Links</th></tr></thead><tbody id="open"></tbody></table></div>
+
+<h2>New launches (latest first)</h2>
+<div class="tw"><table><thead><tr><th>Seen</th><th>Token</th><th>DEX</th><th class="n">Age</th><th class="n">Liquidity</th><th class="n">FDV</th><th class="n">Buyers 5m</th><th class="n">Buys/Sells</th><th class="n">Risk score</th><th>Result</th><th>Why</th><th>Links</th></tr></thead><tbody id="feed"></tbody></table></div>
+
+<h2>Closed paper trades</h2>
+<div class="tw"><table><thead><tr><th>Group</th><th>Token</th><th class="n">Result %</th><th>Exit</th><th class="n">Held</th><th>Closed</th><th>Links</th></tr></thead><tbody id="closed"></tbody></table></div>
+</main>
+
+<script>
+"use strict";
+const GT = "https://api.geckoterminal.com/api/v2";
+const RC = "https://api.rugcheck.xyz/v1/tokens/";
+const DS = "https://api.dexscreener.com/tokens/v1/solana/";
+const KEY = "launchScanner.v1";
+const ADDR = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
+const DEF = {
+  minLiq: 5000, maxAge: 10, minBuyers: 15, maxRisk: 60, needRevoked: true, noDanger: true, needSocial: false,
+  tp: 100, sl: 50, timeExit: 60, slip: 3, fee: 1, stake: 10, maxOpen: 25, maxControl: 25
+};
+const LABELS = {
+  minLiq: ["Min liquidity ($)", 500], maxAge: ["Max age when seen (min)", 1], minBuyers: ["Min unique buyers, last 5 min", 1],
+  maxRisk: ["Max RugCheck risk score (0–100)", 5], needRevoked: ["Mint + freeze authority revoked"], noDanger: ["No 'danger' risks from RugCheck"],
+  needSocial: ["Has a website or social link"], tp: ["Take profit (+%)", 10], sl: ["Stop loss (−%)", 5], timeExit: ["Time exit (min)", 5],
+  slip: ["Slippage each side (%)", 0.5], fee: ["Fee each side (%)", 0.25], stake: ["Paper stake per trade ($)", 1],
+  maxOpen: ["Max open trades (passed)", 1], maxControl: ["Max open trades (control)", 1]
+};
+
+let S = load();
+function load(){
+  let s = null;
+  try { s = JSON.parse(localStorage.getItem(KEY) || "null"); } catch(e) {}
+  s = s && typeof s === "object" ? s : {};
+  return { cfg: Object.assign({}, DEF, s.cfg || {}), trades: Array.isArray(s.trades) ? s.trades : [], feed: Array.isArray(s.feed) ? s.feed : [], seen: Array.isArray(s.seen) ? s.seen : [] };
+}
+function save(){
+  S.feed = S.feed.slice(0, 150); S.seen = S.seen.slice(-3000);
+  const closed = S.trades.filter(t => t.closed), open = S.trades.filter(t => !t.closed);
+  S.trades = open.concat(closed.slice(-2000));
+  try { localStorage.setItem(KEY, JSON.stringify(S)); } catch(e) {}
+}
+const seen = new Set(S.seen);
+
+// ---------- helpers ----------
+const $ = id => document.getElementById(id);
+const num = v => { const x = parseFloat(v); return isFinite(x) ? x : null; };
+const fmt$ = v => v == null ? "–" : v >= 1e6 ? "$" + (v/1e6).toFixed(2) + "M" : v >= 1e3 ? "$" + (v/1e3).toFixed(1) + "k" : "$" + v.toFixed(0);
+const fmtPx = v => v == null ? "–" : v < 0.0001 ? v.toExponential(2) : v.toPrecision(4);
+const pct = v => v == null ? "–" : (v >= 0 ? "+" : "") + v.toFixed(1) + "%";
+const mins = ms => (ms / 60000).toFixed(1) + "m";
+const hhmm = t => new Date(t).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"});
+function el(tag, text, cls){ const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
+function td(text, cls){ return el("td", text, cls); }
+function links(mint, pool){
+  const c = el("td");
+  if (ADDR.test(mint || "")) {
+    const a = el("a", "Dex"); a.href = "https://dexscreener.com/solana/" + (ADDR.test(pool || "") ? pool : mint); a.target = "_blank"; a.rel = "noopener";
+    const b = el("a", "Scan"); b.href = "https://solscan.io/token/" + mint; b.target = "_blank"; b.rel = "noopener";
+    const r = el("a", "Rug"); r.href = "https://rugcheck.xyz/tokens/" + mint; r.target = "_blank"; r.rel = "noopener";
+    c.append(a, " · ", b, " · ", r);
+  }
+  return c;
+}
+function status(id, cls, text){ const e = $(id); e.className = cls; e.textContent = text; }
+async function getJSON(url){
+  const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 12000);
+  try {
+    const r = await fetch(url, {signal: ctl.signal, headers: {accept: "application/json"}});
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return await r.json();
+  } finally { clearTimeout(to); }
+}
+
+// ---------- settings UI ----------
+function buildSettings(){
+  const box = $("settings"); box.textContent = "";
+  for (const k of Object.keys(DEF)) {
+    const [txt, step] = LABELS[k]; const lab = el("label"); lab.append(el("span", txt));
+    const inp = el("input");
+    if (typeof DEF[k] === "boolean") { inp.type = "checkbox"; inp.checked = !!S.cfg[k]; inp.onchange = () => { S.cfg[k] = inp.checked; save(); }; }
+    else { inp.type = "number"; inp.step = step; inp.value = S.cfg[k]; inp.onchange = () => { const v = num(inp.value); if (v != null && v >= 0) { S.cfg[k] = v; save(); } else inp.value = S.cfg[k]; }; }
+    lab.append(inp); box.append(lab);
+  }
+}
+
+// ---------- scanning ----------
+const pending = new Map();   // mint -> token record waiting for checks
+const rcQueue = [];
+let running = false, timers = [];
+
+function poolToRec(p, tokens, dexes){
+  const a = p.attributes || {}, rel = p.relationships || {};
+  const tokId = rel.base_token && rel.base_token.data && rel.base_token.data.id || "";
+  const mint = tokId.replace(/^solana_/, "");
+  const tok = tokens.get(tokId) || {};
+  const m5 = (a.transactions && a.transactions.m5) || {};
+  return {
+    pool: String(a.address || ""), mint, sym: String(tok.symbol || (a.name || "?").split(" / ")[0]).slice(0, 16),
+    dex: String((rel.dex && rel.dex.data && rel.dex.data.id) || "").slice(0, 20),
+    created: Date.parse(a.pool_created_at) || null, price: num(a.base_token_price_usd), liq: num(a.reserve_in_usd), fdv: num(a.fdv_usd),
+    buyers: num(m5.buyers), buys: num(m5.buys), sells: num(m5.sells)
+  };
+}
+
+async function pollNew(){
+  try {
+    const j = await getJSON(GT + "/networks/solana/new_pools?include=base_token,dex&page=1");
+    const tokens = new Map();
+    for (const inc of (j.included || [])) if (inc && inc.type === "token") tokens.set(inc.id, inc.attributes || {});
+    let fresh = 0;
+    for (const p of (j.data || [])) {
+      const r = poolToRec(p, tokens);
+      if (!ADDR.test(r.mint) || !ADDR.test(r.pool)) continue;
+      if (pending.has(r.mint)) { Object.assign(pending.get(r.mint), {price: r.price, liq: r.liq, buyers: r.buyers, buys: r.buys, sells: r.sells}); continue; }
+      if (seen.has(r.mint)) continue;
+      seen.add(r.mint); S.seen.push(r.mint); fresh++;
+      r.seenAt = Date.now(); r.age = r.created ? (r.seenAt - r.created) / 60000 : null;
+      if (r.age == null || r.age > S.cfg.maxAge) { addFeed(r, "old", "older than " + S.cfg.maxAge + "m when first seen"); continue; }
+      r.rc = null; r.ds = null; pending.set(r.mint, r); rcQueue.push(r.mint);
+    }
+    status("sGT", "ok", "ok · " + hhmm(Date.now()) + (fresh ? " · +" + fresh : ""));
+  } catch(e) { status("sGT", "err", "error: " + e.message); }
+  if (pending.size) socials();
+  render();
+}
+
+async function rcWorker(){
+  if (!running) return;
+  const mint = rcQueue.shift();
+  if (mint && pending.has(mint)) {
+    const r = pending.get(mint);
+    try {
+      const j = await getJSON(RC + mint + "/report/summary");
+      const risks = Array.isArray(j.risks) ? j.risks : [];
+      r.rc = {
+        score: num(j.score_normalised),
+        danger: risks.filter(x => x && x.level === "danger").map(x => String(x.name || "")),
+        warn: risks.filter(x => x && x.level === "warn").map(x => String(x.name || "")),
+        mintOn: risks.some(x => /mint authority/i.test(x && x.name || "")),
+        freezeOn: risks.some(x => /freeze authority/i.test(x && x.name || ""))
+      };
+      status("sRC", "ok", "ok · " + hhmm(Date.now()));
+    } catch(e) {
+      r.rcTries = (r.rcTries || 0) + 1;
+      if (r.rcTries < 3) rcQueue.push(mint); else r.rc = {error: true};
+      status("sRC", "err", "error: " + e.message);
+    }
+  }
+  decideAll();
+  timers.push(setTimeout(rcWorker, 1300));
+}
+
+async function socials(){
+  const want = [...pending.values()].filter(r => r.ds == null).map(r => r.mint).slice(0, 30);
+  if (!want.length) return;
+  try {
+    const j = await getJSON(DS + want.join(","));
+    const got = new Map();
+    for (const p of (Array.isArray(j) ? j : [])) {
+      const m = p && p.baseToken && p.baseToken.address; if (!m) continue;
+      const info = p.info || {};
+      const has = (Array.isArray(info.websites) && info.websites.length > 0) || (Array.isArray(info.socials) && info.socials.length > 0);
+      got.set(m, (got.get(m) || false) || has);
+    }
+    for (const m of want) { const r = pending.get(m); if (r) r.ds = {social: got.get(m) || false}; }
+    status("sDS", "ok", "ok · " + hhmm(Date.now()));
+  } catch(e) { for (const m of want) { const r = pending.get(m); if (r) r.ds = {error: true}; } status("sDS", "err", "error: " + e.message); }
+}
+
+function checks(r){
+  const c = S.cfg, why = [];
+  if (r.liq == null || r.liq < c.minLiq) why.push("liq " + fmt$(r.liq));
+  if (r.buyers == null || r.buyers < c.minBuyers) why.push("buyers " + (r.buyers ?? "?"));
+  if (r.rc && r.rc.error) why.push("no RugCheck data");
+  else if (r.rc) {
+    if (c.needRevoked && (r.rc.mintOn || r.rc.freezeOn)) why.push((r.rc.mintOn ? "mint" : "") + (r.rc.mintOn && r.rc.freezeOn ? "+" : "") + (r.rc.freezeOn ? "freeze" : "") + " authority on");
+    if (c.noDanger && r.rc.danger.length) why.push(r.rc.danger.slice(0, 2).join(", "));
+    if (r.rc.score != null && r.rc.score > c.maxRisk) why.push("risk " + r.rc.score);
+  }
+  if (c.needSocial && !(r.ds && r.ds.social)) why.push("no socials");
+  return why;
+}
+
+function decideAll(){
+  const now = Date.now();
+  for (const [mint, r] of pending) {
+    const ready = r.rc != null && (r.ds != null || !S.cfg.needSocial);
+    const timedOut = now - r.seenAt > 45000;
+    if (!ready && !timedOut) continue;
+    if (!r.rc) r.rc = {error: true};
+    pending.delete(mint);
+    const why = checks(r);
+    const pass = why.length === 0;
+    addFeed(r, pass ? "pass" : "fail", pass ? "all checks passed" : why.join("; "));
+    const group = pass ? "passed" : "control";
+    const openN = S.trades.filter(t => !t.closed && t.group === group).length;
+    const cap = pass ? S.cfg.maxOpen : S.cfg.maxControl;
+    if (r.price && r.price > 0 && openN < cap) openTrade(r, group);
+  }
+  render();
+}
+
+function addFeed(r, res, why){
+  S.feed.unshift({t: Date.now(), sym: r.sym, mint: r.mint, pool: r.pool, dex: r.dex, age: r.age, liq: r.liq, fdv: r.fdv, buyers: r.buyers, buys: r.buys, sells: r.sells,
+    risk: r.rc && !r.rc.error ? r.rc.score : null, res, why});
+  save();
+}
+
+function openTrade(r, group){
+  const c = S.cfg;
+  S.trades.push({id: r.mint + ":" + Date.now(), group, sym: r.sym, mint: r.mint, pool: r.pool, ageAtEntry: r.age, t0: Date.now(),
+    px0: r.price, entry: r.price * (1 + c.slip/100), liq0: r.liq, tp: c.tp, sl: c.sl, te: c.timeExit, slip: c.slip, fee: c.fee, stake: c.stake,
+    last: r.price, closed: false});
+  save();
+}
+
+function netPct(t, px){ // after slippage + fees on both sides
+  const exit = px * (1 - t.slip/100);
+  return ((exit * (1 - t.fee/100)) / (t.entry * (1 + t.fee/100)) - 1) * 100;
+}
+
+async function pollOpen(){
+  const open = S.trades.filter(t => !t.closed);
+  const pools = [...new Set(open.map(t => t.pool))];
+  for (let i = 0; i < pools.length; i += 30) {
+    const chunk = pools.slice(i, i + 30);
+    try {
+      const j = await getJSON(GT + "/networks/solana/pools/multi/" + chunk.join(","));
+      const px = new Map();
+      for (const p of (j.data || [])) { const a = p.attributes || {}; px.set(String(a.address), {price: num(a.base_token_price_usd), liq: num(a.reserve_in_usd)}); }
+      const now = Date.now();
+      for (const t of open) {
+        if (!chunk.includes(t.pool)) continue;
+        const q = px.get(t.pool);
+        if (q && q.price != null) t.last = q.price;
+        const g = netPct(t, t.last);
+        t.nowPct = g;
+        let why = null;
+        if (q && q.liq != null && t.liq0 && q.liq < t.liq0 * 0.2) why = "liquidity pulled";
+        else if (g >= t.tp) why = "target";
+        else if (g <= -t.sl) why = "stop";
+        else if (now - t.t0 >= t.te * 60000) why = "time";
+        if (why) { t.closed = true; t.t1 = now; t.res = Math.max(g, -100); t.exitWhy = why; }
+      }
+      status("sGT", "ok", "ok · " + hhmm(Date.now()));
+    } catch(e) { status("sGT", "err", "error: " + e.message); }
+  }
+  save(); render();
+}
+
+// ---------- render ----------
+function groupStats(g){
+  const c = S.trades.filter(t => t.group === g && t.closed);
+  const n = c.length, w = c.filter(t => t.res > 0).length;
+  const sum = c.reduce((a, t) => a + t.res, 0);
+  const pl = c.reduce((a, t) => a + t.stake * t.res / 100, 0);
+  return {n, wr: n ? 100 * w / n : null, avg: n ? sum / n : null, pl, open: S.trades.filter(t => t.group === g && !t.closed).length};
+}
+function render(){
+  const st = $("stats"); st.textContent = "";
+  for (const [g, name] of [["passed", "Passed checks"], ["control", "Control (failed checks)"]]) {
+    const s = groupStats(g);
+    const items = [[name + ": closed", String(s.n) + (s.open ? " (+" + s.open + " open)" : "")], ["Win rate", s.wr == null ? "–" : s.wr.toFixed(0) + "%"],
+      ["Avg per trade", pct(s.avg)], ["Paper P/L", (s.pl >= 0 ? "+$" : "−$") + Math.abs(s.pl).toFixed(2)]];
+    for (const [k, v] of items) { const d = el("div", null, "card"); d.append(el("div", k, "k"), el("div", v, "v" + (k === "Paper P/L" || k === "Avg per trade" ? (s.n ? (s.pl >= 0 ? " ok" : " err") : "") : ""))); st.append(d); }
+  }
+  const p = groupStats("passed");
+  $("statNote").textContent = p.n < 100 ? "Fewer than 100 closed trades in the passed group: too small to judge. Keep it running." :
+    "Compare the two groups: the checks only help if 'Passed' beats 'Control' by a clear margin.";
+
+  const ob = $("open"); ob.textContent = "";
+  for (const t of S.trades.filter(t => !t.closed).slice().reverse()) {
+    const tr = el("tr");
+    tr.append(td(t.group === "passed" ? "passed" : "control"), td(t.sym), td(t.ageAtEntry == null ? "–" : mins(t.ageAtEntry * 60000), "n"),
+      td(fmtPx(t.entry), "n"), td(pct(t.nowPct), "n " + ((t.nowPct || 0) >= 0 ? "ok" : "err")), td(mins(Date.now() - t.t0), "n"), links(t.mint, t.pool));
+    ob.append(tr);
+  }
+  if (!ob.children.length) { const tr = el("tr"); const c = td("No open paper trades.", "mut"); c.colSpan = 7; tr.append(c); ob.append(tr); }
+
+  const fb = $("feed"); fb.textContent = "";
+  for (const f of S.feed.slice(0, 60)) {
+    const tr = el("tr"); const tag = el("span", f.res === "pass" ? "PASS" : f.res === "fail" ? "fail" : "old", "tag " + (f.res === "pass" ? "p" : f.res === "fail" ? "f" : "w"));
+    const rc = td(); rc.append(tag);
+    tr.append(td(hhmm(f.t)), td(f.sym), td(f.dex), td(f.age == null ? "–" : f.age.toFixed(1) + "m", "n"), td(fmt$(f.liq), "n"), td(fmt$(f.fdv), "n"),
+      td(f.buyers == null ? "–" : String(f.buyers), "n"), td((f.buys ?? "–") + "/" + (f.sells ?? "–"), "n"), td(f.risk == null ? "–" : String(f.risk), "n"), rc, td(f.why, "mut"), links(f.mint, f.pool));
+    fb.append(tr);
+  }
+  if (!fb.children.length) { const tr = el("tr"); const c = td(running ? "Waiting for new pools…" : "Press Start scanning.", "mut"); c.colSpan = 12; tr.append(c); fb.append(tr); }
+
+  const cb = $("closed"); cb.textContent = "";
+  for (const t of S.trades.filter(t => t.closed).slice(-100).reverse()) {
+    const tr = el("tr");
+    tr.append(td(t.group), td(t.sym), td(pct(t.res), "n " + (t.res >= 0 ? "ok" : "err")), td(t.exitWhy), td(mins(t.t1 - t.t0), "n"), td(hhmm(t.t1)), links(t.mint, t.pool));
+    cb.append(tr);
+  }
+  if (!cb.children.length) { const tr = el("tr"); const c = td("No closed paper trades yet.", "mut"); c.colSpan = 7; tr.append(c); cb.append(tr); }
+}
+
+// ---------- controls ----------
+function start(){
+  running = true; $("go").textContent = "Pause"; status("sGT", "wait", "starting…"); status("sRC", "wait", "waiting"); status("sDS", "wait", "waiting");
+  pollNew(); pollOpen(); rcWorker();
+  timers.push(setInterval(pollNew, 20000), setInterval(pollOpen, 30000), setInterval(decideAll, 5000));
+}
+function stop(){
+  running = false; timers.forEach(t => { clearInterval(t); clearTimeout(t); }); timers = [];
+  $("go").textContent = "Start scanning"; for (const id of ["sGT", "sRC", "sDS"]) status(id, "mut", "paused");
+}
+$("go").onclick = () => running ? stop() : start();
+$("reset").onclick = () => { if (confirm("Delete all paper trades and the feed?")) { stop(); S.trades = []; S.feed = []; save(); render(); } };
+$("csv").onclick = () => {
+  const cols = ["group","sym","mint","pool","ageAtEntry","t0","t1","entry","res","exitWhy","tp","sl","te","slip","fee","stake"];
+  const q = v => { const s = v == null ? "" : String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const rows = [cols.join(",")].concat(S.trades.filter(t => t.closed).map(t => cols.map(c => q(c === "t0" || c === "t1" ? new Date(t[c]).toISOString() : t[c])).join(",")));
+  const a = el("a"); a.href = URL.createObjectURL(new Blob([rows.join("\n")], {type: "text/csv"})); a.download = "paper_trades.csv"; a.click();
+};
+buildSettings(); render();
+</script>
+</body>
+</html>
