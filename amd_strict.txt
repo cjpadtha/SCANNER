@@ -355,7 +355,7 @@ tpFor(int d, float x, float y, float ent, float risk, int score) =>
         why += vIn ? "fair price (RTH VWAP)" : "fib 0 (VWAP behind entry)"
     [t, why]
 
-if (bullBrk or bearBrk) and inWin and not na(brkFrom) and bar_index - brkFrom <= 300 and not tradedToday
+if barstate.isconfirmed and (bullBrk or bearBrk) and inWin and not na(brkFrom) and bar_index - brkFrom <= 300 and not tradedToday
     int d = bullBrk ? 1 : -1
     [e, eb] = legExt(d == 1, brkFrom)
     [typ, lev, px] = pick(d == 1 ? bONt : sONt, d == 1 ? bONb : sONb, d == 1 ? bONl : -sONl, d == 1 ? bBXt : sBXt, d == 1 ? bBXb : sBXb, d == 1 ? bBXl : -sBXl, d == 1 ? bWKt : sWKt, d == 1 ? bWKb : sWKb, d == 1 ? bWKl : -sWKl, eb)
