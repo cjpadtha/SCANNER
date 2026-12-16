@@ -1,0 +1,209 @@
+//@version=6
+// ─────────────────────────────────────────────────────────────────────────────
+//  FAIR PRICE BEST (NQ / MNQ). Cole + Claude 2026-12-16. Indicator only: it never places orders. Rules match .scripts/fair_price_ote.py.
+//  Fair price = close of the 9:29 candle (day), the 18:00 candle (evening) and the 19:59 candle (Asia reset). Valid only if the 5th candle after closes within 40 pts.
+//  Reversion signal: a displacement candle back toward fair price (bigger body than the previous candle, closes past the previous candle's wick), at least 25 pts from fair.
+//  Grade A (best version): LIMIT at the 0.705 OTE of the leg (20-candle swing → displacement candle's far end), 30 candles max, cancelled if fair is hit first.
+//  Stop 2 pts beyond the swing, target = fair price, only if the target is ≥ 1R. One trade per reversion (re-armed when price touches fair again).
+//  Backtest NQ 2023-26: OTE 0.705 +0.07R/trade (+0.08 / +0.09 / +0.02), 17% won (big winners, many small losers); market-at-displacement version ≈ 0.00R.
+//  This is the weakest of the five models; Cole's note: reversion works on days that stabilise, and the model cannot tell those days apart yet.
+//  At least 'Trades per session' (default 3) per session, 24h: grey grade C extras = entry at the displacement close (main fairs) and hourly fair prices outside the main windows.
+//  Every setup is shown (overlapping positions allowed). Use a 1-minute chart with extended hours. Every statement is on ONE line.
+// ─────────────────────────────────────────────────────────────────────────────
+indicator("Fair price best (NQ)", shorttitle = "FAIR", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500, max_bars_back = 500)
+
+gS = "Fair price"
+validPts = input.float(40, "Fair price valid if the 5th candle closes within (pts)", minval = 5, group = gS)
+minAway = input.float(25, "Entry at least this far from fair (pts)", minval = 0, group = gS)
+oteF = input.float(0.705, "OTE limit (fib of the leg)", options = [0.618, 0.705, 0.79], group = gS)
+waitN = input.int(30, "Cancel the limit after (candles)", minval = 5, maxval = 120, group = gS)
+minR = input.float(1.0, "Target (fair price) must be ≥ this many R", minval = 0.5, step = 0.1, group = gS)
+pad = input.float(2, "Stop beyond the 20-candle swing (points)", minval = 0, group = gS)
+gX = "Extras (fill each session)"
+showC = input.bool(true, "Fill each session with EXTRA trades (grade C, grey)", group = gX)
+all24 = input.bool(true, "24 hours: hourly fair prices outside 9:30-16:00 and 18:00-21:30", group = gX)
+maxC = input.int(3, "Trades per session (extras fill up to this)", minval = 1, maxval = 20, group = gX)
+gK = "Look"
+bullC = input.color(#26a69a, "Long", group = gK)
+bearC = input.color(#ef5350, "Short", group = gK)
+fairC = input.color(#ffb74d, "Fair price", group = gK)
+
+string NY = "America/New_York"
+int nyMin = hour(time, NY) * 60 + minute(time, NY)
+f2(float v) => str.tostring(v, format.mintick)
+bool dayWin = nyMin >= 575 and nyMin < 955
+bool eveWin = nyMin >= 1086 and nyMin < 1290
+bool mainWin = dayWin or eveWin
+bool hourWin = all24 and showC and not mainWin and not (nyMin >= 950 and nyMin < 1086) and not (nyMin >= 1290 and nyMin < 1320)
+int tSess = time + 6 * 3600000
+int sessN = nyMin >= 1080 and nyMin < 1200 ? 1 : nyMin >= 1200 or nyMin < 180 ? 2 : nyMin < 360 ? 3 : nyMin < 570 ? 4 : 5
+int sessKey = (dayofmonth(tSess, NY) + 100 * month(tSess, NY) + 10000 * year(tSess, NY)) * 10 + sessN
+var int cKey = na
+var int cCnt = 0
+if cKey != sessKey
+    cKey := sessKey
+    cCnt := 0
+
+// ── fair price resets ──
+var float fair = na
+var int fairBar = na
+var bool fairOK = false
+var bool fairMain = true
+var bool locked = false
+var line fairLn = na
+bool resetMain = nyMin == 569 or nyMin == 1080 or nyMin == 1199
+bool resetHour = hourWin and minute(time, NY) == 59
+if resetMain or resetHour
+    fair := close
+    fairBar := bar_index
+    fairOK := nyMin == 1199
+    fairMain := resetMain
+    locked := false
+    fairLn := line.new(bar_index, close, bar_index + 1, close, color = color.new(fairC, resetMain ? 0 : 60), width = resetMain ? 2 : 1)
+    label.new(bar_index, close, resetMain ? "FAIR " + f2(close) : "fair (hourly)", style = label.style_label_right, color = color(na), textcolor = color.new(fairC, resetMain ? 0 : 50), size = size.tiny)
+if not na(fairBar) and bar_index == fairBar + 5 and nyMin != 1204
+    fairOK := math.abs(close - fair) <= validPts
+if not na(fairLn)
+    fairLn.set_x2(bar_index)
+bool active = fairOK and not na(fair) and bar_index >= fairBar + 6 and (fairMain ? mainWin : hourWin)
+if locked and low <= fair and high >= fair
+    locked := false
+
+// ── positions ──
+var array<int> qD = array.new<int>()
+var array<float> qE = array.new<float>()
+var array<float> qS = array.new<float>()
+var array<float> qT = array.new<float>()
+var array<float> qR = array.new<float>()
+var array<int> qB = array.new<int>()
+var array<int> qG = array.new<int>()
+var array<int> qX = array.new<int>()
+var array<box> qP = array.new<box>()
+var array<box> qL = array.new<box>()
+var array<int> gW = array.new<int>(2, 0)
+var array<int> gLs = array.new<int>(2, 0)
+var array<float> gR = array.new<float>(2, 0.0)
+gName(int gi) => gi == 0 ? "A" : "C"
+
+openPos(int d, float ent, float stp, float tg, int gi, string why) =>
+    float risk = math.abs(ent - stp)
+    bool ex = gi == 1
+    qD.push(d)
+    qE.push(ent)
+    qS.push(stp)
+    qT.push(tg)
+    qR.push(risk)
+    qB.push(bar_index)
+    qG.push(gi)
+    qX.push(time + 4 * 3600000)
+    qP.push(box.new(bar_index, tg, bar_index + 1, ent, border_color = color.new(ex ? color.gray : bullC, 40), bgcolor = color.new(ex ? color.gray : bullC, ex ? 90 : 78)))
+    qL.push(box.new(bar_index, ent, bar_index + 1, stp, border_color = color.new(ex ? color.gray : bearC, 40), bgcolor = color.new(ex ? color.gray : bearC, ex ? 90 : 78)))
+    label.new(bar_index, ent, (d == 1 ? "▲ " : "▼ ") + gName(gi) + " 1:" + str.tostring(math.abs(tg - ent) / risk, "#.#"), style = d == 1 ? label.style_label_upper_right : label.style_label_lower_right, color = color.new(ex ? color.gray : d == 1 ? bullC : bearC, ex ? 65 : 15), textcolor = color.white, size = ex ? size.tiny : size.small, tooltip = why + "\nENTRY " + f2(ent) + " · STOP " + f2(stp) + " (" + str.tostring(risk, "#.##") + " pts) · TARGET " + f2(tg) + " = fair price · R:R 1:" + str.tostring(math.abs(tg - ent) / risk, "#.##"))
+    if not ex
+        alert("FAIR " + (d == 1 ? "LONG " : "SHORT ") + "entry " + f2(ent) + " stop " + f2(stp) + " target " + f2(tg), alert.freq_once_per_bar_close)
+
+// ── pending OTE limit (one at a time) ──
+var int pD = 0
+var float pE = na
+var float pS = na
+var float pF = na
+var int pB = na
+var int pG = 0
+var string pI = ""
+if pD != 0
+    bool hit = pD == 1 ? low <= pE : high >= pE
+    bool ranAway = pD == 1 ? high >= pF : low <= pF
+    if hit
+        float risk = math.abs(pE - pS)
+        if risk > 0 and math.abs(pF - pE) / risk >= minR
+            openPos(pD, pE, pS, pF, pG, pI + "\nFILLED at the " + str.tostring(oteF) + " OTE at " + str.format_time(time, "HH:mm", NY))
+        pD := 0
+    else if ranAway or bar_index - pB > waitN or not active
+        pD := 0
+
+// ── displacement toward fair price ──
+float lo20 = ta.lowest(low, 20)
+float hi20 = ta.highest(high, 20)
+bool bigger = math.abs(close - open) > math.abs(close[1] - open[1]) and high > low
+bool lng = close > open and close < fair - minAway and bigger and close > high[1]
+bool sht = close < open and close > fair + minAway and bigger and close < low[1]
+if barstate.isconfirmed and active and not locked and (lng or sht)
+    int d = lng ? 1 : -1
+    float ext = d == 1 ? lo20 : hi20
+    float stp = ext - d * pad
+    float far = d == 1 ? high : low
+    string why = (fairMain ? "MAIN fair " : "HOURLY fair (extra) ") + f2(fair) + " · " + str.format_time(time, "yyyy-MM-dd HH:mm", NY) + "\nDisplacement " + (d == 1 ? "UP" : "DOWN") + " toward fair, " + str.tostring(math.abs(fair - close), "#") + " pts away\nSwing " + f2(ext) + " → far end " + f2(far)
+    if fairMain and pD == 0
+        pD := d
+        pE := far - d * oteF * math.abs(far - ext)
+        pS := stp
+        pF := fair
+        pB := bar_index
+        pG := 0
+        pI := "A  " + why
+        cCnt += 1
+        label.new(bar_index, d == 1 ? low : high, "⚡", style = d == 1 ? label.style_label_up : label.style_label_down, color = color(na), textcolor = color.new(fairC, 0), size = size.small, tooltip = why + "\nWAITING: limit " + f2(pE) + " (" + str.tostring(oteF) + " OTE), " + str.tostring(waitN) + " candles max")
+    if showC and cCnt < maxC
+        float risk = math.abs(close - stp)
+        if risk > 0 and math.abs(fair - close) / risk >= minR
+            cCnt += 1
+            openPos(d, close, stp, fair, 1, "C  " + why + "\nEXTRA: entry at the displacement close (backtest ≈ 0.00R)")
+    locked := true
+
+// ── manage: stop first, target = fair, exit at 15:55 / 21:30 or after 4h ──
+if qD.size() > 0
+    for i = qD.size() - 1 to 0
+        int d0 = qD.get(i)
+        float e0 = qE.get(i)
+        float s0 = qS.get(i)
+        float t0 = qT.get(i)
+        float r0 = qR.get(i)
+        bool fresh = bar_index == qB.get(i)
+        float r = na
+        string how = ""
+        if d0 == 1 ? low <= s0 : high >= s0
+            r := -1.0
+            how := "stop"
+        else if not fresh and (d0 == 1 ? high >= t0 : low <= t0)
+            r := math.abs(t0 - e0) / r0
+            how := "fair price hit"
+        else if not fresh and (nyMin == 955 or nyMin == 1290 or time >= qX.get(i))
+            r := d0 * (close - e0) / r0
+            how := "time exit"
+        qP.get(i).set_right(bar_index)
+        qL.get(i).set_right(bar_index)
+        if not na(r)
+            float rn = r - 0.5 / r0
+            int g0 = qG.get(i)
+            gR.set(g0, gR.get(g0) + rn)
+            if rn > 0
+                gW.set(g0, gW.get(g0) + 1)
+            else
+                gLs.set(g0, gLs.get(g0) + 1)
+            label.new(bar_index, d0 == 1 ? (how == "stop" ? low : high) : (how == "stop" ? high : low), (rn > 0 ? "WIN " : "LOSS ") + str.tostring(rn, "+#.##;−#.##") + "R", style = (d0 == 1) == (how == "stop") ? label.style_label_up : label.style_label_down, color = color.new(g0 == 1 ? color.gray : rn > 0 ? bullC : bearC, g0 == 1 ? 55 : 10), textcolor = color.white, size = size.tiny, tooltip = gName(g0) + " · " + how + " · after 0.5 pt costs")
+            qD.remove(i)
+            qE.remove(i)
+            qS.remove(i)
+            qT.remove(i)
+            qR.remove(i)
+            qB.remove(i)
+            qG.remove(i)
+            qX.remove(i)
+            qP.remove(i)
+            qL.remove(i)
+
+var table st = table.new(position.top_right, 4, 4, bgcolor = color.new(color.black, 75), border_width = 0)
+if barstate.islast
+    table.cell(st, 0, 0, "FAIR PRICE best", text_color = color.white, text_size = size.small, text_halign = text.align_left)
+    table.cell(st, 1, 0, "W / L", text_color = color.silver, text_size = size.small)
+    table.cell(st, 2, 0, "Win %", text_color = color.silver, text_size = size.small)
+    table.cell(st, 3, 0, "Avg R", text_color = color.silver, text_size = size.small)
+    for gi = 0 to 1
+        int w = gW.get(gi)
+        int l = gLs.get(gi)
+        float s = gR.get(gi)
+        table.cell(st, 0, gi + 1, gi == 0 ? "A (OTE " + str.tostring(oteF) + ")" : "C (extras)", text_color = gi == 1 ? color.gray : color.white, text_size = size.small, text_halign = text.align_left)
+        table.cell(st, 1, gi + 1, str.tostring(w) + " / " + str.tostring(l), text_color = color.white, text_size = size.small)
+        table.cell(st, 2, gi + 1, w + l > 0 ? str.tostring(100.0 * w / (w + l), "#") + "%" : "–", text_color = color.white, text_size = size.small)
+        table.cell(st, 3, gi + 1, w + l > 0 ? str.tostring(s / (w + l), "+#.##;−#.##") : "–", text_color = s >= 0 ? bullC : bearC, text_size = size.small)
+    table.cell(st, 0, 3, "Backtest A: +0.07R/trade, 17% won", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
