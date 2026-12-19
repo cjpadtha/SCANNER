@@ -15,6 +15,7 @@
 //  NEW: trend panel (bottom left): small mini charts of the 4H, 15m and chart timeframe with trend + last BOS / CHoCH; show all or one.
 //  NEW: HTF reversal points: thick lines where the 4H or daily trend flipped (CHoCH). Key-level labels sit above / below their line.
 //  CLEAN VIEW: bias banner on top; zones styled by importance (★ BUY / SELL zones bold), zones against the bias or far away hidden.
+//  NEW 2026-12-19: equal highs / lows (EQH / EQL, yellow dashed until taken) and liquidity SWEEP marks (wick beyond PDH/PDL, EQH/EQL, last 4H / 1H candle high/low, close back inside). PDH / PDL on by default.
 //  Every statement is on ONE line (pastes without the CE10156 line-continuation error).
 //  Non-repainting: HTF values only update after the HTF candle closes.
 //  Vault note: FVGs tested ≈ coin flip on NQ; this is a context / marking tool, not a proven edge.
@@ -80,12 +81,22 @@ tfX     = input.timeframe("60", "Extra high / low timeframe", group = gK, toolti
 recMode = input.string("Rolling: highest / lowest of the last 4H / 15m / extra timeframe (by the clock)", "…which high / low", options = ["Rolling: highest / lowest of the last 4H / 15m / extra timeframe (by the clock)", "Last finished 4H / 15m / extra timeframe candle"], group = gK, tooltip = "Rolling = the highest high and lowest low of every candle in the last 4 hours / 15 minutes / extra timeframe of clock time, updated every candle (the line starts at the candle that made it). Last finished = the high and low of the most recent closed 4H / 15m / extra timeframe candle. Turn extended hours ON for futures, or the last 4 hours can reach back into yesterday.")
 showDay = input.bool(true, "Today's high / low", group = gK)
 dayMode = input.string("Regular session (from 9:30 AM)", "…the day starts at", options = ["Regular session (from 9:30 AM)", "Futures day (from 6 PM)", "Midnight (New York)"], group = gK)
-showPD  = input.bool(false, "Yesterday's high / low (same day start)", group = gK)
+showPD  = input.bool(true, "Yesterday's high / low = PDH / PDL (same day start)", group = gK)
 showOR  = input.bool(true, "Opening 15-minute range (9:30–9:45 New York)", group = gK)
 orFill  = input.bool(true, "…shade the opening range", group = gK)
 keyC    = input.color(color.new(color.white, 0), "Day / 4H / 15m level colour", group = gK)
 orC     = input.color(color.new(color.orange, 0), "Opening range colour", group = gK)
 
+gQ = "Liquidity: equal highs / lows + sweeps"
+showEQ = input.bool(true, "Equal highs / lows (EQH / EQL)", group = gQ, tooltip = "Two chart-timeframe swing highs (lows) within the tolerance of each other = resting liquidity. The line stays until price trades through it.")
+eqTol  = input.float(0.15, "Equal if within (× ATR 14)", minval = 0.01, step = 0.05, group = gQ)
+eqLook = input.int(200, "Second swing at most this many candles after the first", minval = 10, maxval = 490, group = gQ)
+eqMax  = input.int(4, "Max EQH / EQL lines per side", minval = 1, maxval = 20, group = gQ)
+showSW = input.bool(true, "Mark liquidity sweeps (wick beyond the level, candle closes back inside)", group = gQ)
+swPD   = input.bool(true, "…of PDH / PDL", group = gQ)
+swEQ   = input.bool(true, "…of EQH / EQL", group = gQ)
+swHTF  = input.bool(true, "…of the last finished 4H and extra-timeframe (1H) candle high / low", group = gQ)
+eqC    = input.color(color.new(#ffd54f, 0), "EQH / EQL colour", group = gQ)
 mergeHP = input.bool(true, "Hide FVGs / RBs sitting fully inside a ★ OB (already named in its tag)", group = "Zones")
 zExt = input.int(25, "Extend zones this many candles past the last candle", minval = 0, maxval = 400, group = "Zones")
 gV = "HTF reversal points (4H / daily trend flips)"
@@ -681,6 +692,121 @@ if barstate.islast
         if orFill
             orBox := box.new(orT, orH, orT + 15 * 60000, orL, xloc = xloc.bar_time, border_color = color.new(orC, 100), bgcolor = color.new(orC, 88), text = "OR15", text_size = size.tiny, text_color = color.new(orC, 20), text_halign = text.align_left, text_valign = text.align_top)
 
+// ── LIQUIDITY: equal highs / lows and sweeps (wick beyond a level, close back inside) ──
+var array<float> swhP = array.new<float>()
+var array<int> swhT = array.new<int>()
+var array<int> swhB = array.new<int>()
+var array<float> swlP = array.new<float>()
+var array<int> swlT = array.new<int>()
+var array<int> swlB = array.new<int>()
+var array<line> eqhLn = array.new<line>()
+var array<line> eqlLn = array.new<line>()
+var array<label> eqhLb = array.new<label>()
+var array<label> eqlLb = array.new<label>()
+if showEQ and not na(phL)
+    bool fnd = false
+    if swhP.size() > 0
+        for k = swhP.size() - 1 to 0
+            int gap = bar_index - lenL - swhB.get(k)
+            if not fnd and gap > lenL and gap <= eqLook and math.abs(swhP.get(k) - phL) <= eqTol * atr
+                float lv = math.max(swhP.get(k), phL)
+                eqhLn.push(line.new(swhT.get(k), lv, time, lv, xloc.bar_time, extend = extend.right, color = eqC, width = 1, style = line.style_dashed))
+                eqhLb.push(label.new(swhT.get(k), lv, "EQH", xloc.bar_time, style = label.style_label_down, color = color.new(eqC, 100), textcolor = eqC, size = size.tiny, tooltip = "Equal highs " + str.tostring(swhP.get(k), format.mintick) + " / " + str.tostring(phL, format.mintick) + ": buy-side liquidity resting above"))
+                fnd := true
+    swhP.push(phL)
+    swhT.push(time[lenL])
+    swhB.push(bar_index - lenL)
+    if swhP.size() > 30
+        swhP.shift()
+        swhT.shift()
+        swhB.shift()
+if showEQ and not na(plL)
+    bool fnd = false
+    if swlP.size() > 0
+        for k = swlP.size() - 1 to 0
+            int gap = bar_index - lenL - swlB.get(k)
+            if not fnd and gap > lenL and gap <= eqLook and math.abs(swlP.get(k) - plL) <= eqTol * atr
+                float lv = math.min(swlP.get(k), plL)
+                eqlLn.push(line.new(swlT.get(k), lv, time, lv, xloc.bar_time, extend = extend.right, color = eqC, width = 1, style = line.style_dashed))
+                eqlLb.push(label.new(swlT.get(k), lv, "EQL", xloc.bar_time, style = label.style_label_up, color = color.new(eqC, 100), textcolor = eqC, size = size.tiny, tooltip = "Equal lows " + str.tostring(swlP.get(k), format.mintick) + " / " + str.tostring(plL, format.mintick) + ": sell-side liquidity resting below"))
+                fnd := true
+    swlP.push(plL)
+    swlT.push(time[lenL])
+    swlB.push(bar_index - lenL)
+    if swlP.size() > 30
+        swlP.shift()
+        swlT.shift()
+        swlB.shift()
+while eqhLn.size() > eqMax
+    eqhLn.shift().delete()
+    eqhLb.shift().delete()
+while eqlLn.size() > eqMax
+    eqlLn.shift().delete()
+    eqlLb.shift().delete()
+bool swH = false
+bool swL = false
+string swHtx = ""
+string swLtx = ""
+// a level counts once per poke: this candle's wick goes beyond it, the previous candle's did not, and this candle closes back inside
+if eqhLn.size() > 0
+    for k = eqhLn.size() - 1 to 0
+        line l = eqhLn.get(k)
+        float lv = l.get_y1()
+        if high > lv and l.get_x1() < time
+            if close < lv and swEQ
+                swH := true
+                swHtx += "EQH " + str.tostring(lv, format.mintick) + "  "
+            l.set_extend(extend.none)
+            l.set_x2(time)
+            l.set_color(color.new(eqC, 60))
+            eqhLn.remove(k)
+            eqhLb.remove(k).set_textcolor(color.new(eqC, 60))
+if eqlLn.size() > 0
+    for k = eqlLn.size() - 1 to 0
+        line l = eqlLn.get(k)
+        float lv = l.get_y1()
+        if low < lv and l.get_x1() < time
+            if close > lv and swEQ
+                swL := true
+                swLtx += "EQL " + str.tostring(lv, format.mintick) + "  "
+            l.set_extend(extend.none)
+            l.set_x2(time)
+            l.set_color(color.new(eqC, 60))
+            eqlLn.remove(k)
+            eqlLb.remove(k).set_textcolor(color.new(eqC, 60))
+pokeH(float lv) => not na(lv) and high > lv and close < lv and high[1] <= lv
+pokeL(float lv) => not na(lv) and low < lv and close > lv and low[1] >= lv
+bool pH1 = pokeH(pdH)
+bool pL1 = pokeL(pdL)
+bool pH2 = pokeH(k4H)
+bool pL2 = pokeL(k4L)
+bool pH3 = pokeH(k5H)
+bool pL3 = pokeL(k5L)
+if swPD and pH1
+    swH := true
+    swHtx += "PDH " + str.tostring(pdH, format.mintick) + "  "
+if swPD and pL1
+    swL := true
+    swLtx += "PDL " + str.tostring(pdL, format.mintick) + "  "
+if swHTF and pH2
+    swH := true
+    swHtx += "4H high " + str.tostring(k4H, format.mintick) + "  "
+if swHTF and pL2
+    swL := true
+    swLtx += "4H low " + str.tostring(k4L, format.mintick) + "  "
+if swHTF and pH3
+    swH := true
+    swHtx += "1H high " + str.tostring(k5H, format.mintick) + "  "
+if swHTF and pL3
+    swL := true
+    swLtx += "1H low " + str.tostring(k5L, format.mintick) + "  "
+swH := swH and showSW and barstate.isconfirmed
+swL := swL and showSW and barstate.isconfirmed
+if swH
+    label.new(bar_index, high, "SWEEP", style = label.style_label_down, color = color.new(bearC, 25), textcolor = color.white, size = size.tiny, tooltip = "Buy-side liquidity sweep: wick above " + swHtx + "and closed back below. Context only: sweep fades alone were not positive in the vault tests.")
+if swL
+    label.new(bar_index, low, "SWEEP", style = label.style_label_up, color = color.new(bullC, 25), textcolor = color.white, size = size.tiny, tooltip = "Sell-side liquidity sweep: wick below " + swLtx + "and closed back above. Context only: sweep fades alone were not positive in the vault tests.")
+
 // ── Trend table (compact) ───────────────────────────────────────────────────
 trendTxt(int t) => t == 1 ? "▲" : t == -1 ? "▼" : "–"
 swTxt(float p) => na(p) ? "–" : str.tostring(p, format.mintick)
@@ -863,4 +989,6 @@ alertcondition(lBrk and lBK < 0, "Chart TF bearish BOS/CHoCH", "Chart TF structu
 alertcondition(hBrk and hBK == 2 or mBrk and mBK == 2, "HTF bullish CHoCH (4H or 15m)", "Bullish change of character on 4H/15m")
 alertcondition(hBrk and hBK == -2 or mBrk and mBK == -2, "HTF bearish CHoCH (4H or 15m)", "Bearish change of character on 4H/15m")
 alertcondition(hpBullHit == 1, "Price back at ★ HP BULLISH order block", "Price is back at a high-probability bullish order block")
+alertcondition(swH, "Buy-side liquidity sweep", "Wick above PDH / EQH / 4H / 1H high and closed back below")
+alertcondition(swL, "Sell-side liquidity sweep", "Wick below PDL / EQL / 4H / 1H low and closed back above")
 alertcondition(hpBearHit == -1, "Price back at ★ HP BEARISH order block", "Price is back at a high-probability bearish order block")
