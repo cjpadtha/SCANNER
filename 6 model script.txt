@@ -1,14 +1,14 @@
 //@version=6
 // ─────────────────────────────────────────────────────────────────────────────
-//  SIX MODELS REVIEW v2 (MNQ, 1-MINUTE CHART). Cole + Claude 2026-12-26. (The "version=6" line above is TradingView's Pine language, not this script.) Indicator only: it never places orders. Trades are taken off the 1-minute MNQ chart; bigger timeframes are only for bias, zones and levels.
+//  SIX MODELS REVIEW v3 (MNQ, 1-MINUTE CHART). Cole + Claude 2026-12-26. (The "version=6" line above is TradingView's Pine language, not this script.) Indicator only: it never places orders. Trades are taken off the 1-minute MNQ chart; bigger timeframes are only for bias, zones and levels.
 //  Same five models as "five_models v4.1", plus ORB. Made so Cole can correct each model trade by trade. Every trade has an ID like "CRT 12/26 #2" (number restarts at 6 PM ET). Hover a label for the reason, the checks, entry, stop and target.
 //  CRT  = 1H / 4H candle 2 sweeps one side of candle 1 and closes inside its BODY, then a 1m break or 1m inverse FVG. Stop past the sweep, target the other side of candle 1. Grey if it fights a straight trend or the weighted bias.
 //  ICT  = a key level is swept, a 1m break of structure leaves an FVG, entry when price returns to that FVG. Stop past the sweep, target the NEAREST level ahead (yesterday, Asia, London, 4H, 1H, 15m high / low); no level = no trade. Grey against trend / bias, like CRT.
 //  OTE  = 5m / 15m leg, pullback into 62-79%, then a 1m break back. Stop past the leg start, target the leg end. Grey if it fights the weighted bias.
 //  AMD  = Asia, London or 8:00-9:30 range, a false break of one side, then a 1m break back inside. Stop past the false break, target the other side. Grey if it fights a straight trend.
 //  MR   = price stretches 2 SD from the 6 PM VWAP, then a 1m break back. Stop past the extreme, target the VWAP. It fades moves on purpose, so no trend filter.
-//  ORB  = Cole's opening range: high and low of 9:30-9:45. First 5m close outside it that has a strong candle, or the daily trend, or a hard rejection off the other side first. Until 2:30 PM. Stop past the other side of the range. Target the NEAREST level ahead (same levels as ICT); it must pay 1.5R, or there is no trade. No level ahead = 1.5R. Grey against trend / weighted bias.
-//         If that stop is hit, reverse at once: stop past the high / low of the failed trade, same target rule, so it is rare. Settings: "Use 1.5R" takes the trade anyway when the nearest level is too close.
+//  ORB  = Cole's opening range: high and low of 9:30-9:45. First 5m close outside it that has a strong candle, or the daily trend, or a hard rejection off the other side first. Until 2:30 PM. Stop past the other side of the range. Target the NEAREST level ahead (same levels as ICT); it must pay 1:1 or better, or there is no trade. No level ahead = 1.5R. Grey against trend / weighted bias.
+//         If that stop is hit, reverse at once: stop past the high / low of the failed trade, same target rule, so it is rare. Settings: "Use 1.5R" takes the trade even when the nearest level pays less than 1:1.
 //  WEIGHTED BIAS = New York's first hour 4 (9:30 open to 10:30, held until the next one), daily 3, 4H 2, 15m 1 (last closed candle against its 10-candle average). Above 0 = up, below 0 = down, 0 = split. Weights are in the settings. CRT, ICT, OTE and ORB turn grey against it or when it is split; AMD and MR only show it.
 //  GREY = low confluence, AGAINST TREND (last 4h or 6h nearly a straight line the other way) or AGAINST BIAS. Grey trades are counted apart from the main results.
 //  MARKET (trending, sideways, wild, chop) is in every label's hover text and in the "Now" row of the table.
@@ -16,7 +16,7 @@
 //  No trade below 1:1 in any model (Cole 2026-12-26): the stop stays past the extreme and the target at the real level; if that pays less than the risk, there is no trade.
 //  Not a proven edge: these are the plain models, for review. Stop counts first, 0.5 pt cost, flat 16:05 ET. Every statement is on ONE line.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("Six models review v2 (MNQ 1m)", shorttitle = "6M v2", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500, max_bars_back = 500)
+indicator("Six models review v3 (MNQ 1m)", shorttitle = "6M v3", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500, max_bars_back = 500)
 
 gM = "Models"
 onCRT = input.bool(true, "CRT", group = gM)
@@ -41,7 +41,7 @@ wNY = input.int(4, "New York first hour", minval = 0, maxval = 10, group = gB)
 wD = input.int(3, "Daily", minval = 0, maxval = 10, group = gB)
 w4 = input.int(2, "4H", minval = 0, maxval = 10, group = gB)
 w15 = input.int(1, "15m", minval = 0, maxval = 10, group = gB)
-orbT = input.string("Skip the trade", "ORB: nearest level pays under 1.5R", options = ["Skip the trade", "Use 1.5R"], group = gS)
+orbT = input.string("Skip the trade", "ORB: nearest level pays under 1:1", options = ["Skip the trade", "Use 1.5R"], group = gS)
 gN = "Almost hit the target"
 showN = input.bool(true, "Second table: almost hit the target = win", group = gN)
 nearP = input.float(90, "Almost = this % of the way to the target", minval = 50, maxval = 99, step = 5, group = gN)
@@ -644,7 +644,7 @@ orbTg(int d, float e, float k, bool old) =>
     for v in lv
         if not na(v) and d * (v - e) > 0 and (na(best) or d * (best - v) > 0)
             best := v
-    na(best) ? e + d * 1.5 * k : d * (best - e) >= 1.5 * k ? best : orbT == "Use 1.5R" ? e + d * 1.5 * k : na
+    na(best) ? e + d * 1.5 * k : d * (best - e) >= k ? best : orbT == "Use 1.5R" ? e + d * 1.5 * k : na
 if newDay
     orH := na
     orL := na
@@ -670,7 +670,7 @@ if barstate.isconfirmed
             float rt = orbTg(rd, oS, math.abs(rs - oS), true)
             oD := 0
             if onRV and onORB and not flatNow and not na(rt)
-                openPos(5, rd, oS, rs, rt, "the first break failed", "the first opening range trade was stopped past the other side of the range " + f2(orL) + " - " + f2(orH) + ", so reverse at once. Stop past the extreme of the failed trade, target the nearest level (1.5R or better)", true, false)
+                openPos(5, rd, oS, rs, rt, "the first break failed", "the first opening range trade was stopped past the other side of the range " + f2(orL) + " - " + f2(orH) + ", so reverse at once. Stop past the extreme of the failed trade, target the nearest level (1:1 or better)", true, false)
         else if (oD == 1 ? high >= oT : low <= oT) or flatNow
             oD := 0
         else
@@ -697,7 +697,7 @@ if barstate.isconfirmed
                     oT := ot
                     oX := bd == 1 ? high : low
                 if onORB and not na(ot)
-                    openPos(5, bd, close, os, ot, rej ? "rejected the other side first" : "", "opening range " + f2(orL) + " - " + f2(orH) + ", 5m close " + (bd == 1 ? "above" : "below") + " it with " + (strong ? "a strong candle" : rej ? "a hard rejection off the other side first" : "the daily trend") + ". Stop past the other side of the range, target the nearest level (1.5R or better)", false, strong)
+                    openPos(5, bd, close, os, ot, rej ? "rejected the other side first" : "", "opening range " + f2(orL) + " - " + f2(orH) + ", 5m close " + (bd == 1 ? "above" : "below") + " it with " + (strong ? "a strong candle" : rej ? "a hard rejection off the other side first" : "the daily trend") + ". Stop past the other side of the range, target the nearest level (1:1 or better)", false, strong)
             tHi := tHi or o5h >= orH
             tLo := tLo or o5l <= orL
             cHi := cHi and close <= orH
@@ -711,7 +711,7 @@ if barstate.islast
     table.cell(st, 0, 7, "Now", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
     table.cell(st, 1, 7, regR + ", bias " + (wB > 0 ? "+" : "") + str.tostring(wB), text_color = color.white, text_size = size.small)
 if barstate.islast
-    table.cell(st, 0, 0, timeframe.isminutes and timeframe.multiplier == 1 ? "Six models v2" : "⚠ use a 1m chart", text_color = color.white, text_size = size.small, text_halign = text.align_left)
+    table.cell(st, 0, 0, timeframe.isminutes and timeframe.multiplier == 1 ? "Six models v3" : "⚠ use a 1m chart", text_color = color.white, text_size = size.small, text_halign = text.align_left)
     table.cell(st, 1, 0, "W / L", text_color = color.silver, text_size = size.small)
     table.cell(st, 2, 0, "Avg R", text_color = color.silver, text_size = size.small)
     table.cell(st, 3, 0, "Low W / L", text_color = color.gray, text_size = size.small)
