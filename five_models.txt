@@ -1,0 +1,553 @@
+//@version=6
+// ─────────────────────────────────────────────────────────────────────────────
+//  FIVE MODELS REVIEW (NQ / MNQ). Cole + Claude 2026-12-26. Indicator only: it never places orders. Use a 1-MINUTE chart.
+//  Made so Cole can correct each model trade by trade. Every trade has an ID like "CRT 12/26 #2" (number restarts at 6 PM ET). Hover a label for the reason, the checks, entry, stop and target.
+//  CRT  = 1H / 4H candle 2 sweeps one side of candle 1 and closes inside its BODY, then a 1m break or 1m inverse FVG. Stop past the sweep, target the other side of candle 1.
+//  ICT  = a key level is swept, a 1m break of structure leaves an FVG, entry when price returns to that FVG. Stop past the sweep, target the next liquidity.
+//  OTE  = 5m / 15m leg, pullback into 62-79%, then a 1m break back. Stop past the leg start, target the leg end.
+//  AMD  = Asia, London or 8:00-9:30 range, a false break of one side, then a 1m break back inside. Stop past the false break, target the other side.
+//  MR   = price stretches 2 SD from the 6 PM VWAP, then a 1m break back. Stop past the extreme, target the VWAP.
+//  Not a proven edge: these are the plain models, for review. Stop counts first, 0.5 pt cost, flat 16:05 ET. Every statement is on ONE line.
+// ─────────────────────────────────────────────────────────────────────────────
+indicator("Five models review (NQ)", shorttitle = "5M", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500, max_bars_back = 500)
+
+gM = "Models"
+onCRT = input.bool(true, "CRT", group = gM)
+onICT = input.bool(true, "ICT", group = gM)
+onOTE = input.bool(true, "OTE", group = gM)
+onAMD = input.bool(true, "AMD", group = gM)
+onMR  = input.bool(true, "Mean reversion", group = gM)
+gS = "Rules"
+tgtM = input.string("Full target", "Target", options = ["Full target", "Quick: nearest 5m high / low"], group = gS)
+pad = input.float(2, "Stop beyond the extreme (points)", minval = 0, group = gS)
+minRisk = input.float(4, "Min risk (points)", minval = 1, group = gS)
+needPts = input.int(3, "Checks needed (out of 6), below this = low confluence", minval = 0, maxval = 6, group = gS)
+oneOpen = input.bool(true, "Skip a repeat while the same model is already in that direction", group = gS)
+sdN = input.float(2.0, "Mean reversion: stretch from VWAP (SD)", minval = 0.5, step = 0.5, group = gS)
+esSym = input.symbol("CME_MINI:ES1!", "SMT symbol", group = gS)
+gK = "Look"
+showW = input.bool(true, "Show low-confluence trades (grey)", group = gK)
+showX = input.bool(true, "Show WIN / LOSS labels", group = gK)
+showV = input.bool(true, "Show VWAP", group = gK)
+showL = input.bool(false, "Show key levels", group = gK)
+bullC = input.color(#26a69a, "Long / target", group = gK)
+bearC = input.color(#ef5350, "Short / stop", group = gK)
+
+string NY = "America/New_York"
+int nyMin = hour(time, NY) * 60 + minute(time, NY)
+int sm = (nyMin - 1080 + 1440) % 1440
+bool okTime = sm >= 5 and sm <= 1310
+bool flatNow = sm >= 1325
+bool newDay = sm < nz(sm[1], 9999)
+f2(float v) => str.tostring(v, format.mintick)
+fR(float v) => (v >= 0 ? "+" : "") + str.tostring(v, "0.00")
+mName(int m) => m == 0 ? "CRT" : m == 1 ? "ICT" : m == 2 ? "OTE" : m == 3 ? "AMD" : "MR"
+
+// ── bigger timeframes: completed candles only ──
+trendOf(int n) =>
+    var float h = na
+    var float l = na
+    var bool hb = true
+    var bool lb = true
+    var int t = 0
+    p1 = ta.pivothigh(high, n, n)
+    p2 = ta.pivotlow(low, n, n)
+    if not na(p1)
+        h := p1
+        hb := false
+    if not na(p2)
+        l := p2
+        lb := false
+    if not hb and close > h
+        hb := true
+        t := 1
+    if not lb and close < l
+        lb := true
+        t := -1
+    t[1]
+swingOf(int n) =>
+    float a = ta.valuewhen(not na(ta.pivothigh(high, n, n)), ta.pivothigh(high, n, n), 0)
+    float b = ta.valuewhen(not na(ta.pivotlow(low, n, n)), ta.pivotlow(low, n, n), 0)
+    [a[1], b[1]]
+int tr15 = request.security(syminfo.tickerid, "15", trendOf(3), lookahead = barmerge.lookahead_on)
+int tr1h = request.security(syminfo.tickerid, "60", trendOf(5), lookahead = barmerge.lookahead_on)
+int tr4h = request.security(syminfo.tickerid, "240", trendOf(5), lookahead = barmerge.lookahead_on)
+int trD = request.security(syminfo.tickerid, "D", trendOf(3), lookahead = barmerge.lookahead_on)
+[pdH, pdL] = request.security(syminfo.tickerid, "D", [high[1], low[1]], lookahead = barmerge.lookahead_on)
+[s15H, s15L] = request.security(syminfo.tickerid, "15", swingOf(3), lookahead = barmerge.lookahead_on)
+[s5H, s5L] = request.security(syminfo.tickerid, "5", swingOf(3), lookahead = barmerge.lookahead_on)
+[h1AH, h1AL, h1AO, h1AC, h1BH, h1BL, h1BC, h1T] = request.security(syminfo.tickerid, "60", [high[2], low[2], open[2], close[2], high[1], low[1], close[1], time], lookahead = barmerge.lookahead_on)
+[h4AH, h4AL, h4AO, h4AC, h4BH, h4BL, h4BC, h4T] = request.security(syminfo.tickerid, "240", [high[2], low[2], open[2], close[2], high[1], low[1], close[1], time], lookahead = barmerge.lookahead_on)
+[esH, esL] = request.security(esSym, timeframe.period, [high, low])
+
+// ── session ranges: Asia 20:00-00:00, London 2:00-9:30, pre-market 8:00-9:30 ET ──
+rangeOf(int a, int b) =>
+    var float h = na
+    var float l = na
+    if newDay
+        h := na
+        l := na
+    if sm >= a and sm < b
+        h := na(h) ? high : math.max(h, high)
+        l := na(l) ? low : math.min(l, low)
+    [sm >= b ? h : na, sm >= b ? l : na]
+[asH, asL] = rangeOf(120, 360)
+[loH, loL] = rangeOf(480, 930)
+[pmH, pmL] = rangeOf(840, 930)
+
+// ── 1-minute structure, displacement, FVG, inverse FVG ──
+var float sh1 = na
+var float sl1 = na
+var bool shB1 = true
+var bool slB1 = true
+ph1 = ta.pivothigh(high, 5, 5)
+pl1 = ta.pivotlow(low, 5, 5)
+int brk1 = 0
+if not na(ph1)
+    sh1 := ph1
+    shB1 := false
+if not na(pl1)
+    sl1 := pl1
+    slB1 := false
+if not shB1 and close > sh1
+    shB1 := true
+    brk1 := 1
+if not slB1 and close < sl1
+    slB1 := true
+    brk1 := -1
+float atr = ta.atr(14)
+bool dispU = close - open >= 1.5 * atr[1]
+bool dispD = open - close >= 1.5 * atr[1]
+bool gapU = low > high[2]
+bool gapD = high < low[2]
+var int gUb = -9999
+var float gUt = na
+var int gDb = -9999
+var float gDt = na
+var float invU = na
+var int invUb = -9999
+var float invD = na
+var int invDb = -9999
+int ifvg = 0
+if not na(invU) and bar_index - invUb <= 20 and close > invU
+    ifvg := 1
+    invU := na
+if not na(invD) and bar_index - invDb <= 20 and close < invD
+    ifvg := -1
+    invD := na
+if gapU
+    gUb := bar_index
+    gUt := low
+    invD := high[2]
+    invDb := bar_index
+if gapD
+    gDb := bar_index
+    gDt := high
+    invU := low[2]
+    invUb := bar_index
+int sinceDU = nz(ta.barssince(dispU or gapU), 9999)
+int sinceDD = nz(ta.barssince(dispD or gapD), 9999)
+
+// ── liquidity swept in the last 30 minutes (price was on the right side, ran the level, closed back) ──
+float lo30 = ta.lowest(low, 30)
+float hi30 = ta.highest(high, 30)
+int lo30b = bar_index + ta.lowestbars(low, 30)
+int hi30b = bar_index + ta.highestbars(high, 30)
+sweptLo(float lv) => lo30 < lv[30] and close[30] > lv[30] and close > lv[30]
+sweptHi(float lv) => hi30 > lv[30] and close[30] < lv[30] and close < lv[30]
+bool l1 = sweptLo(pdL)
+bool l2 = sweptLo(asL)
+bool l3 = sweptLo(loL)
+bool l4 = sweptLo(h4BL)
+bool l5 = sweptLo(h1BL)
+bool l6 = sweptLo(s15L)
+bool u1 = sweptHi(pdH)
+bool u2 = sweptHi(asH)
+bool u3 = sweptHi(loH)
+bool u4 = sweptHi(h4BH)
+bool u5 = sweptHi(h1BH)
+bool u6 = sweptHi(s15H)
+string swLo = l1 ? "yesterday's low" : l2 ? "Asia low" : l3 ? "London low" : l4 ? "last 4H low" : l5 ? "last 1H low" : l6 ? "15m swing low" : ""
+string swHi = u1 ? "yesterday's high" : u2 ? "Asia high" : u3 ? "London high" : u4 ? "last 4H high" : u5 ? "last 1H high" : u6 ? "15m swing high" : ""
+
+// ── SMT: NQ and ES disagree about a new extreme (last 15 minutes against the 45 before) ──
+float nL0 = ta.lowest(low, 15)
+float nL1 = ta.lowest(low, 45)[15]
+float eL0 = ta.lowest(esL, 15)
+float eL1 = ta.lowest(esL, 45)[15]
+float nH0 = ta.highest(high, 15)
+float nH1 = ta.highest(high, 45)[15]
+float eH0 = ta.highest(esH, 15)
+float eH1 = ta.highest(esH, 45)[15]
+bool smtU = not na(eL1) and (nL0 < nL1) != (eL0 < eL1)
+bool smtD = not na(eH1) and (nH0 > nH1) != (eH0 > eH1)
+
+// ── 6 PM VWAP and its standard deviation ──
+var float vP = 0.0
+var float vV = 0.0
+var float vQ = 0.0
+if newDay
+    vP := 0.0
+    vV := 0.0
+    vQ := 0.0
+vP += hlc3 * volume
+vV += volume
+vQ += hlc3 * hlc3 * volume
+float vw = vV > 0 ? vP / vV : na
+float vsd = vV > 0 ? math.sqrt(math.max(vQ / vV - vw * vw, 0)) : na
+plot(showV ? vw : na, "VWAP 6 PM", color = color.new(#ffb300, 30))
+plot(showL ? pdH : na, "Yesterday high", color = color.new(color.gray, 30), style = plot.style_stepline)
+plot(showL ? pdL : na, "Yesterday low", color = color.new(color.gray, 30), style = plot.style_stepline)
+plot(showL ? asH : na, "Asia high", color = color.new(#7e57c2, 30), style = plot.style_linebr)
+plot(showL ? asL : na, "Asia low", color = color.new(#7e57c2, 30), style = plot.style_linebr)
+plot(showL ? loH : na, "London high", color = color.new(#42a5f5, 30), style = plot.style_linebr)
+plot(showL ? loL : na, "London low", color = color.new(#42a5f5, 30), style = plot.style_linebr)
+
+// ── open trades and stats ──
+type Pos
+    int m
+    int d
+    float e
+    float s
+    float t
+    bool weak
+    bool dead
+    string tid
+    box bp
+    box bl
+var array<Pos> ps = array.new<Pos>()
+var array<int> cnt = array.new<int>(5, 0)
+var array<int> sW = array.new<int>(10, 0)
+var array<int> sL = array.new<int>(10, 0)
+var array<float> sR = array.new<float>(10, 0.0)
+if newDay
+    cnt.fill(0)
+
+busy(int m, int d) =>
+    bool b = false
+    if ps.size() > 0
+        for p in ps
+            if p.m == m and p.d == d
+                b := true
+    b
+
+openPos(int m, int d, float ent, float stp, float full, string swx, string why) =>
+    float risk = d * (ent - stp)
+    float sw5 = d == 1 ? s5H : s5L
+    bool quick = tgtM != "Full target" and d * (sw5 - ent) >= 0.5 * risk and d * (full - sw5) > 0
+    float tg = quick ? sw5 : full
+    if okTime and risk >= minRisk and d * (tg - ent) > 0 and not (oneOpen and busy(m, d))
+        float rr = d * (tg - ent) / risk
+        bool c1 = tr4h == d or trD == d
+        string swn = swx != "" ? swx : d == 1 ? swLo : swHi
+        bool c2 = swn != ""
+        bool c3 = (d == 1 ? sinceDU : sinceDD) <= 15
+        bool c4 = d == 1 ? smtU : smtD
+        bool c5 = d * (ent - (pdH + pdL) / 2) < 0
+        bool c6 = rr >= 1
+        int pts = (c1 ? 1 : 0) + (c2 ? 1 : 0) + (c3 ? 1 : 0) + (c4 ? 1 : 0) + (c5 ? 1 : 0) + (c6 ? 1 : 0)
+        bool weak = pts < needPts
+        cnt.set(m, cnt.get(m) + 1)
+        string id = mName(m) + " " + str.format_time(time + 21600000, "MM/dd", NY) + " #" + str.tostring(cnt.get(m))
+        color pc = weak ? color.gray : bullC
+        color lc = weak ? color.gray : bearC
+        bool vis = showW or not weak
+        box b1 = vis ? box.new(bar_index, math.max(tg, ent), bar_index + 1, math.min(tg, ent), border_color = color.new(pc, 40), bgcolor = color.new(pc, weak ? 90 : 80)) : na
+        box b2 = vis ? box.new(bar_index, math.max(ent, stp), bar_index + 1, math.min(ent, stp), border_color = color.new(lc, 40), bgcolor = color.new(lc, weak ? 90 : 80)) : na
+        string tip = id + (d == 1 ? "  LONG  " : "  SHORT  ") + str.format_time(time, "HH:mm", NY) + " ET" + (weak ? "  (low confluence)" : "") + "\nWHY: " + why + "\nENTRY " + f2(ent) + "\nSTOP " + f2(stp) + " (" + str.tostring(risk, "#.##") + " pts)\nTARGET " + f2(tg) + " (" + str.tostring(rr, "#.##") + "R" + (quick ? ", quick 5m level" : "") + ")\nCHECKS " + str.tostring(pts) + "/6\n" + (c1 ? "✓" : "✗") + " 4H or daily trend agrees\n" + (c2 ? "✓ swept " + swn : "✗ no key level swept") + "\n" + (c3 ? "✓" : "✗") + " strong candle or FVG our way\n" + (c4 ? "✓" : "✗") + " SMT with ES\n" + (c5 ? "✓" : "✗") + " cheap half of yesterday's range (expensive for shorts)\n" + (c6 ? "✓" : "✗") + " target pays at least 1R\n15m trend " + (tr15 == d ? "agrees" : "disagrees") + ", 1H trend " + (tr1h == d ? "agrees" : "disagrees")
+        if vis
+            label.new(bar_index, d == 1 ? low : high, id + (weak ? " low" : "") + "\n" + str.tostring(pts) + "/6 · " + str.tostring(rr, "#.#") + "R", style = d == 1 ? label.style_label_up : label.style_label_down, color = weak ? color.new(color.gray, 50) : color.new(d == 1 ? bullC : bearC, 10), textcolor = color.white, size = size.small, tooltip = tip)
+        ps.push(Pos.new(m, d, ent, stp, tg, weak, m == 1 and (d == 1 ? low <= stp : high >= stp), id, b1, b2))
+        if not weak
+            alert(id + (d == 1 ? " LONG " : " SHORT ") + "entry " + f2(ent) + " stop " + f2(stp) + " target " + f2(tg), alert.freq_once_per_bar_close)
+    0
+
+// ── manage open trades first: stop counts before target ──
+if barstate.isconfirmed and ps.size() > 0
+    for i = ps.size() - 1 to 0
+        Pos p = ps.get(i)
+        float k = p.d * (p.e - p.s)
+        float r = na
+        string how = ""
+        if p.dead or (p.d == 1 ? low <= p.s : high >= p.s)
+            r := -1.0
+            how := "stop"
+        else if p.d == 1 ? high >= p.t : low <= p.t
+            r := p.d * (p.t - p.e) / k
+            how := "target"
+        else if flatNow or newDay
+            r := p.d * (close - p.e) / k
+            how := "16:05 close"
+        bool drawn = not na(p.bp)
+        if drawn
+            p.bp.set_right(bar_index)
+            p.bl.set_right(bar_index)
+        if not na(r)
+            float rn = r - 0.5 / k
+            int g = p.m + (p.weak ? 5 : 0)
+            sR.set(g, sR.get(g) + rn)
+            if rn > 0
+                sW.set(g, sW.get(g) + 1)
+            else
+                sL.set(g, sL.get(g) + 1)
+            if showX and drawn
+                label.new(bar_index, (p.d == 1) == (how == "stop") ? low : high, (rn > 0 ? "WIN " : "LOSS ") + fR(rn) + "R", style = (p.d == 1) == (how == "stop") ? label.style_label_up : label.style_label_down, color = p.weak ? color.new(color.gray, 60) : color.new(rn > 0 ? bullC : bearC, 40), textcolor = color.white, size = size.tiny, tooltip = p.tid + " closed at the " + how)
+            ps.remove(i)
+
+// ── CRT: arms when candle 2 has closed, then waits for the 1m entry ──
+crt(string nm, float aH, float aL, float aO, float aC, float bH, float bL, float bC, int bt, int wait) =>
+    var int d = 0
+    var float ext = na
+    var float tg = na
+    var int born = 0
+    bool newC = nz(ta.change(bt), 0) != 0
+    if barstate.isconfirmed
+        if newC
+            bool up = bH > aH and bL >= aL
+            bool dn = bL < aL and bH <= aH
+            bool inB = bC > math.min(aO, aC) and bC < math.max(aO, aC)
+            d := inB and up ? -1 : inB and dn ? 1 : 0
+            ext := d == -1 ? bH : bL
+            tg := d == -1 ? aL : aH
+            born := time
+            if d != 0 and onCRT
+                box.new(bar_index, aH, bar_index + 15, aL, border_color = color.new(#90a4ae, 50), bgcolor = color.new(#90a4ae, 94), text = nm + " CRT" + (d == 1 ? " ▲" : " ▼"), text_size = size.tiny, text_color = color.new(#90a4ae, 10), text_valign = text.align_top)
+        if d != 0
+            if time - born > wait * 60000 or (d == 1 ? low <= ext or high >= tg : high >= ext or low <= tg)
+                d := 0
+            else if (brk1 == d or ifvg == d) and onCRT and time > born
+                openPos(0, d, close, ext - d * pad, tg, nm + " candle 1's " + (d == 1 ? "low" : "high"), nm + " candle 2 swept the " + (d == 1 ? "low" : "high") + " of candle 1 and closed inside its body; then a 1m " + (brk1 == d ? "break of structure" : "inverse FVG") + ". Stop past the sweep, target the other side of candle 1")
+                d := 0
+    0
+crt("1H", h1AH, h1AL, h1AO, h1AC, h1BH, h1BL, h1BC, h1T, 60)
+crt("4H", h4AH, h4AL, h4AO, h4AC, h4BH, h4BL, h4BC, h4T, 240)
+
+// ── ICT: sweep, 1m break, FVG, then the return to the FVG ──
+nextLiq(int d, float e, float k) =>
+    float best = na
+    array<float> lv = d == 1 ? array.from(pdH, asH, loH, h4BH, h1BH, s15H) : array.from(pdL, asL, loL, h4BL, h1BL, s15L)
+    for v in lv
+        if not na(v) and d * (v - e) >= k and (na(best) or d * (best - v) > 0)
+            best := v
+    best
+ict(int d) =>
+    var int stage = 0
+    var float ext = na
+    var int extB = 0
+    var int t0 = 0
+    var float px = na
+    var float tg = na
+    var string nm = ""
+    if barstate.isconfirmed
+        if stage == 2
+            if d == 1 ? low <= px : high >= px
+                float full = na(tg) ? px + 2 * (px - (ext - d * pad)) : tg
+                if onICT
+                    openPos(1, d, px, ext - d * pad, full, nm, "swept " + nm + ", 1m break of structure left an FVG, price came back to the FVG. Stop past the sweep, target " + (na(tg) ? "2R (no liquidity ahead)" : "the next liquidity"))
+                stage := 0
+            else if bar_index - t0 > 30 or (not na(tg) and (d == 1 ? high >= tg : low <= tg))
+                stage := 0
+        if stage == 1
+            int gb = d == 1 ? gUb : gDb
+            if d == 1 ? low <= ext : high >= ext
+                stage := 0
+            else if gb > extB
+                px := d == 1 ? gUt : gDt
+                tg := nextLiq(d, px, d * (px - (ext - d * pad)))
+                t0 := bar_index
+                stage := 2
+            else if bar_index - t0 > 3
+                stage := 0
+        if stage == 0 and brk1 == d and (d == 1 ? swLo != "" : swHi != "")
+            stage := 1
+            ext := d == 1 ? lo30 : hi30
+            extB := d == 1 ? lo30b : hi30b
+            nm := d == 1 ? swLo : swHi
+            t0 := bar_index
+    0
+ict(1)
+ict(-1)
+
+// ── AMD: a false break of a session range, then a 1m break back inside ──
+amd(string nm, float rH, float rL, int a, int b) =>
+    var float eH = na
+    var float eL = na
+    var bool doneS = false
+    var bool doneL = false
+    if newDay
+        eH := na
+        eL := na
+        doneS := false
+        doneL := false
+    if barstate.isconfirmed and sm >= a and sm < b and not na(rH)
+        if high > rH
+            eH := na(eH) ? high : math.max(eH, high)
+        if low < rL
+            eL := na(eL) ? low : math.min(eL, low)
+        if not na(eH) and low <= rL
+            doneS := true
+        if not na(eL) and high >= rH
+            doneL := true
+        if not doneS and not na(eH) and brk1 == -1 and close < rH and close > rL
+            doneS := true
+            if onAMD
+                openPos(3, -1, close, eH + pad, rL, nm + " high", nm + " range " + f2(rL) + " - " + f2(rH) + ": false break above, then a 1m break back inside. Stop past the false break, target the other side of the range")
+        if not doneL and not na(eL) and brk1 == 1 and close > rL and close < rH
+            doneL := true
+            if onAMD
+                openPos(3, 1, close, eL - pad, rH, nm + " low", nm + " range " + f2(rL) + " - " + f2(rH) + ": false break below, then a 1m break back inside. Stop past the false break, target the other side of the range")
+    0
+amd("Asia", asH, asL, 360, 660)
+amd("London", loH, loL, 930, 1050)
+amd("8:00-9:30", pmH, pmL, 930, 1050)
+
+// ── Mean reversion: stretch from the VWAP, then a 1m break back ──
+mr(int d) =>
+    var float ext = na
+    var int t0 = 0
+    if newDay
+        ext := na
+    if barstate.isconfirmed and sm >= 60 and not na(vsd)
+        float x = d == 1 ? low : high
+        if not na(ext) and (bar_index - t0 > 60 or d * ((d == 1 ? high : low) - vw) >= 0)
+            ext := na
+        if d * (vw - x) >= sdN * vsd and vsd > 0
+            ext := na(ext) ? x : d * (ext - x) > 0 ? x : ext
+            t0 := bar_index
+        else if not na(ext) and d * (ext - x) > 0
+            ext := x
+        if not na(ext) and brk1 == d and d * (vw - close) > 0
+            if onMR
+                openPos(4, d, close, ext - d * pad, vw, "", "price stretched " + str.tostring(sdN) + " SD " + (d == 1 ? "below" : "above") + " the 6 PM VWAP, then a 1m break back. Stop past the extreme, target the VWAP")
+            ext := na
+    0
+mr(1)
+mr(-1)
+
+// ── OTE: leg from a 5m / 15m break, pullback into 62-79%, then a 1m break back ──
+type Leg
+    int d
+    float x
+    float y
+    int born
+    bool hit
+    int hitB
+ote(int tf) =>
+    var array<float> cH = array.new<float>()
+    var array<float> cL = array.new<float>()
+    var array<float> cC = array.new<float>()
+    var array<Leg> legs = array.new<Leg>()
+    var int n0 = 0
+    var int wId = na
+    var float wH = na
+    var float wL = na
+    var float wC = na
+    var float sh = na
+    var float sl = na
+    var int shI = -1
+    var int slI = -1
+    var bool shB = true
+    var bool slB = true
+    int id = int(math.floor(time / (tf * 60000)))
+    if barstate.isconfirmed
+        if not na(wId) and id != wId
+            cH.push(wH)
+            cL.push(wL)
+            cC.push(wC)
+            n0 += 1
+            if cH.size() > 300
+                cH.shift()
+                cL.shift()
+                cC.shift()
+            int n = cH.size()
+            int base = n0 - n
+            if n >= 7
+                bool isH = true
+                bool isL = true
+                for k = n - 7 to n - 1
+                    if cH.get(k) > cH.get(n - 4)
+                        isH := false
+                    if cL.get(k) < cL.get(n - 4)
+                        isL := false
+                if isH
+                    sh := cH.get(n - 4)
+                    shI := n0 - 4
+                    shB := false
+                if isL
+                    sl := cL.get(n - 4)
+                    slI := n0 - 4
+                    slB := false
+            int d = 0
+            int s = -1
+            if not shB and wC > sh
+                shB := true
+                d := 1
+                s := shI
+            if not slB and wC < sl
+                slB := true
+                d := -1
+                s := slI
+            if d != 0 and s >= base
+                float xx = d == 1 ? cL.get(s - base) : cH.get(s - base)
+                int xk = s - base
+                for k = s - base to n - 1
+                    if d == 1 ? cL.get(k) < xx : cH.get(k) > xx
+                        xx := d == 1 ? cL.get(k) : cH.get(k)
+                        xk := k
+                float yy = d == 1 ? cH.get(xk) : cL.get(xk)
+                for k = xk to n - 1
+                    yy := d == 1 ? math.max(yy, cH.get(k)) : math.min(yy, cL.get(k))
+                legs.push(Leg.new(d, xx, yy, n0, false, 0))
+            wH := high
+            wL := low
+            wC := close
+        else if na(wId)
+            wH := high
+            wL := low
+            wC := close
+        else
+            wH := math.max(wH, high)
+            wL := math.min(wL, low)
+            wC := close
+        wId := id
+        if legs.size() > 0
+            for i = legs.size() - 1 to 0
+                Leg g = legs.get(i)
+                float z1 = g.y - 0.62 * (g.y - g.x)
+                float z2 = g.y - 0.79 * (g.y - g.x)
+                bool kill = n0 > g.born + 24 or (g.d == 1 ? low <= g.x : high >= g.x)
+                if not kill and not g.hit
+                    if g.d == 1 ? low <= z1 : high >= z1
+                        g.hit := true
+                        g.hitB := bar_index
+                        if onOTE
+                            box.new(bar_index, math.max(z1, z2), bar_index + 10, math.min(z1, z2), border_color = color.new(#b39ddb, 50), bgcolor = color.new(#b39ddb, 88), text = str.tostring(tf) + "m OTE", text_size = size.tiny, text_color = color.new(#b39ddb, 10))
+                    else
+                        g.y := g.d == 1 ? math.max(g.y, high) : math.min(g.y, low)
+                else if not kill and bar_index > g.hitB and brk1 == g.d
+                    kill := true
+                    if onOTE and g.d * (close - (g.x + g.y) / 2) < 0
+                        openPos(2, g.d, close, g.x - g.d * pad, g.y, "", str.tostring(tf) + "m leg " + f2(g.x) + " to " + f2(g.y) + ", pullback into 62-79%, then a 1m break back. Stop past the leg start, target the leg end")
+                if kill
+                    legs.remove(i)
+    0
+ote(5)
+ote(15)
+
+// ── results table: strong trades and low-confluence trades apart ──
+var table st = table.new(position.top_right, 5, 7, bgcolor = color.new(color.black, 70), border_width = 0)
+if barstate.islast
+    table.cell(st, 0, 0, timeframe.isminutes and timeframe.multiplier == 1 ? "Five models" : "⚠ use a 1m chart", text_color = color.white, text_size = size.small, text_halign = text.align_left)
+    table.cell(st, 1, 0, "W / L", text_color = color.silver, text_size = size.small)
+    table.cell(st, 2, 0, "Avg R", text_color = color.silver, text_size = size.small)
+    table.cell(st, 3, 0, "Low W / L", text_color = color.gray, text_size = size.small)
+    table.cell(st, 4, 0, "Avg R", text_color = color.gray, text_size = size.small)
+    for m = 0 to 4
+        table.cell(st, 0, m + 1, mName(m), text_color = color.white, text_size = size.small, text_halign = text.align_left)
+        for q = 0 to 1
+            int g = m + 5 * q
+            int w = sW.get(g)
+            int l = sL.get(g)
+            float s = sR.get(g)
+            table.cell(st, 1 + 2 * q, m + 1, str.tostring(w) + " / " + str.tostring(l), text_color = q == 0 ? color.white : color.gray, text_size = size.small)
+            table.cell(st, 2 + 2 * q, m + 1, w + l > 0 ? fR(s / (w + l)) : "–", text_color = q == 1 ? color.gray : s >= 0 ? bullC : bearC, text_size = size.small)
