@@ -25,6 +25,9 @@ needPts = input.int(3, "Checks needed (out of 6), below this = low confluence", 
 oneOpen = input.bool(true, "Skip a repeat while the same model is already in that direction", group = gS)
 sdN = input.float(2.0, "Mean reversion: stretch from VWAP (SD)", minval = 0.5, step = 0.5, group = gS)
 esSym = input.symbol("CME_MINI:ES1!", "SMT symbol", group = gS)
+gN = "Almost hit the target"
+showN = input.bool(true, "Second table: almost hit the target = win", group = gN)
+nearP = input.float(90, "Almost = this % of the way to the target", minval = 50, maxval = 99, step = 5, group = gN)
 gK = "Look"
 showW = input.bool(true, "Show low-confluence trades (grey)", group = gK)
 showX = input.bool(true, "Show WIN / LOSS labels", group = gK)
@@ -212,6 +215,7 @@ type Pos
     float t
     bool weak
     bool dead
+    float mx
     string tid
     box bp
     box bl
@@ -220,6 +224,10 @@ var array<int> cnt = array.new<int>(5, 0)
 var array<int> sW = array.new<int>(10, 0)
 var array<int> sL = array.new<int>(10, 0)
 var array<float> sR = array.new<float>(10, 0.0)
+var array<int> nW = array.new<int>(5, 0)
+var array<int> nL = array.new<int>(5, 0)
+var array<int> nN = array.new<int>(5, 0)
+var array<float> nR = array.new<float>(5, 0.0)
 if newDay
     cnt.fill(0)
 
@@ -257,7 +265,7 @@ openPos(int m, int d, float ent, float stp, float full, string swx, string why) 
         string tip = id + (d == 1 ? "  LONG  " : "  SHORT  ") + str.format_time(time, "HH:mm", NY) + " ET" + (weak ? "  (low confluence)" : "") + "\nWHY: " + why + "\nENTRY " + f2(ent) + "\nSTOP " + f2(stp) + " (" + str.tostring(risk, "#.##") + " pts)\nTARGET " + f2(tg) + " (" + str.tostring(rr, "#.##") + "R" + (quick ? ", quick 5m level" : "") + ")\nCHECKS " + str.tostring(pts) + "/6\n" + (c1 ? "✓" : "✗") + " 4H or daily trend agrees\n" + (c2 ? "✓ swept " + swn : "✗ no key level swept") + "\n" + (c3 ? "✓" : "✗") + " strong candle or FVG our way\n" + (c4 ? "✓" : "✗") + " SMT with ES\n" + (c5 ? "✓" : "✗") + " cheap half of yesterday's range (expensive for shorts)\n" + (c6 ? "✓" : "✗") + " target pays at least 1R\n15m trend " + (tr15 == d ? "agrees" : "disagrees") + ", 1H trend " + (tr1h == d ? "agrees" : "disagrees")
         if vis
             label.new(bar_index, d == 1 ? low : high, id + (weak ? " low" : "") + "\n" + str.tostring(pts) + "/6 · " + str.tostring(rr, "#.#") + "R", style = d == 1 ? label.style_label_up : label.style_label_down, color = weak ? color.new(color.gray, 50) : color.new(d == 1 ? bullC : bearC, 10), textcolor = color.white, size = size.small, tooltip = tip)
-        ps.push(Pos.new(m, d, ent, stp, tg, weak, m == 1 and (d == 1 ? low <= stp : high >= stp), id, b1, b2))
+        ps.push(Pos.new(m, d, ent, stp, tg, weak, m == 1 and (d == 1 ? low <= stp : high >= stp), 0.0, id, b1, b2))
         if not weak
             alert(id + (d == 1 ? " LONG " : " SHORT ") + "entry " + f2(ent) + " stop " + f2(stp) + " target " + f2(tg), alert.freq_once_per_bar_close)
     0
@@ -278,12 +286,23 @@ if barstate.isconfirmed and ps.size() > 0
         else if flatNow or newDay
             r := p.d * (close - p.e) / k
             how := "16:05 close"
+        if how != "stop"
+            p.mx := math.max(p.mx, p.d * ((p.d == 1 ? high : low) - p.e) / (p.d * (p.t - p.e)))
         bool drawn = not na(p.bp)
         if drawn
             p.bp.set_right(bar_index)
             p.bl.set_right(bar_index)
         if not na(r)
             float rn = r - 0.5 / k
+            bool near = how != "target" and p.mx * 100 >= nearP
+            float rv = near ? math.max(rn, nearP / 100 * p.d * (p.t - p.e) / k - 0.5 / k) : rn
+            nR.set(p.m, nR.get(p.m) + rv)
+            if near
+                nN.set(p.m, nN.get(p.m) + 1)
+            if rv > 0
+                nW.set(p.m, nW.get(p.m) + 1)
+            else
+                nL.set(p.m, nL.get(p.m) + 1)
             int g = p.m + (p.weak ? 5 : 0)
             sR.set(g, sR.get(g) + rn)
             if rn > 0
@@ -291,7 +310,7 @@ if barstate.isconfirmed and ps.size() > 0
             else
                 sL.set(g, sL.get(g) + 1)
             if showX and drawn
-                label.new(bar_index, (p.d == 1) == (how == "stop") ? low : high, (rn > 0 ? "WIN " : "LOSS ") + fR(rn) + "R", style = (p.d == 1) == (how == "stop") ? label.style_label_up : label.style_label_down, color = p.weak ? color.new(color.gray, 60) : color.new(rn > 0 ? bullC : bearC, 40), textcolor = color.white, size = size.tiny, tooltip = p.tid + " closed at the " + how)
+                label.new(bar_index, (p.d == 1) == (how == "stop") ? low : high, (rn > 0 ? "WIN " : "LOSS ") + fR(rn) + "R" + (near and showN ? "\nALMOST TP" : ""), style = (p.d == 1) == (how == "stop") ? label.style_label_up : label.style_label_down, color = p.weak ? color.new(color.gray, 60) : color.new(rn > 0 ? bullC : bearC, 40), textcolor = color.white, size = size.tiny, tooltip = p.tid + " closed at the " + how + (near ? "\nPrice got " + str.tostring(p.mx * 100, "0") + "% of the way to the target first" : ""))
             ps.remove(i)
 
 // ── CRT: arms when candle 2 has closed, then waits for the 1m entry ──
@@ -551,3 +570,21 @@ if barstate.islast
             float s = sR.get(g)
             table.cell(st, 1 + 2 * q, m + 1, str.tostring(w) + " / " + str.tostring(l), text_color = q == 0 ? color.white : color.gray, text_size = size.small)
             table.cell(st, 2 + 2 * q, m + 1, w + l > 0 ? fR(s / (w + l)) : "–", text_color = q == 1 ? color.gray : s >= 0 ? bullC : bearC, text_size = size.small)
+
+// ── second table: a trade that almost reached its target counts as a win at that point (hindsight view, not real results) ──
+var table nt = table.new(position.bottom_right, 5, 7, bgcolor = color.new(color.black, 70), border_width = 0)
+if barstate.islast and showN
+    table.cell(nt, 0, 0, "ALMOST TP = WIN (" + str.tostring(nearP) + "%)", text_color = color.yellow, text_size = size.small, text_halign = text.align_left)
+    table.cell(nt, 1, 0, "W / L", text_color = color.silver, text_size = size.small)
+    table.cell(nt, 2, 0, "Win %", text_color = color.silver, text_size = size.small)
+    table.cell(nt, 3, 0, "Avg R", text_color = color.silver, text_size = size.small)
+    table.cell(nt, 4, 0, "Almost", text_color = color.silver, text_size = size.small)
+    for m = 0 to 4
+        int w = nW.get(m)
+        int l = nL.get(m)
+        float s = nR.get(m)
+        table.cell(nt, 0, m + 1, mName(m), text_color = color.white, text_size = size.small, text_halign = text.align_left)
+        table.cell(nt, 1, m + 1, str.tostring(w) + " / " + str.tostring(l), text_color = color.white, text_size = size.small)
+        table.cell(nt, 2, m + 1, w + l > 0 ? str.tostring(100.0 * w / (w + l), "0") + "%" : "–", text_color = color.white, text_size = size.small)
+        table.cell(nt, 3, m + 1, w + l > 0 ? fR(s / (w + l)) : "–", text_color = s >= 0 ? bullC : bearC, text_size = size.small)
+        table.cell(nt, 4, m + 1, str.tostring(nN.get(m)), text_color = color.yellow, text_size = size.small)
