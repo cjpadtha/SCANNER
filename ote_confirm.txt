@@ -1,0 +1,307 @@
+//@version=6
+// ─────────────────────────────────────────────────────────────────────────────
+//  OTE CONFIRM (NQ / MNQ). Cole + Claude 2026-12-26. Indicator only: it never places orders. Replaces the blind .705 limit; ote_best / ote_model stay as they were.
+//  5m or 15m structure break → pullback into the 62-79% zone → WAIT for a 1m break back in the leg's direction → enter at that candle's close.
+//  Stop 2 pts beyond the leg start, target the leg end, flat 16:05 ET. Cancelled after 24 candles, if the leg start is touched, or if the entry is past the 50% of the leg.
+//  Grade A = higher-timeframe trend agrees (5m→1H, 15m→4H) AND an FVG or order block is in the zone. Grade C (grey) = one or both missing: low confluence, lost money.
+//  Real CME NQ, Feb 2022 - Dec 2026, after 0.5 pt cost: A 5m +0.07R, 570 trades, 47% won · A 15m +0.04R, 607 trades, 44% won · C 5m -0.16R · C 15m -0.08R.
+//  This is a LEAD, not a proven edge (picked from about 160 tests). Paper only until it holds on new days. Use a 1-minute chart. Every statement is on ONE line.
+// ─────────────────────────────────────────────────────────────────────────────
+indicator("OTE confirm (NQ)", shorttitle = "OTE-C", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500)
+
+gS = "Setup"
+use5  = input.bool(true, "5m legs (1H trend)", group = gS)
+use15 = input.bool(true, "15m legs (4H trend)", group = gS)
+showC = input.bool(true, "Show low-confluence trades (grade C, grey)", group = gS)
+showZ = input.bool(true, "Show the 62-79% zone once price reaches it", group = gS)
+pad   = input.float(2, "Stop beyond the leg start (points)", minval = 0, group = gS)
+minRisk = input.float(4, "Min risk (points)", minval = 1, group = gS)
+gK = "Look"
+bullC = input.color(#26a69a, "Long", group = gK)
+bearC = input.color(#ef5350, "Short", group = gK)
+zC    = input.color(#b39ddb, "Golden zone", group = gK)
+
+string NY = "America/New_York"
+int nyMin = hour(time, NY) * 60 + minute(time, NY)
+bool okTime = nyMin >= 1085 or nyMin <= 950
+bool flatNow = nyMin >= 965 and nyMin < 1080
+f2(float v) => str.tostring(v, format.mintick)
+
+type Setup
+    int d
+    float x
+    float y
+    int xk
+    float obH
+    float obL
+    int born
+    int tBar
+    bool pd
+    box zb
+
+// higher-timeframe trend: last break of a 5-candle swing, known only after that candle closed
+trendOf(int n) =>
+    var float h = na
+    var float l = na
+    var bool hb = true
+    var bool lb = true
+    var int t = 0
+    p1 = ta.pivothigh(high, n, n)
+    p2 = ta.pivotlow(low, n, n)
+    if not na(p1)
+        h := p1
+        hb := false
+    if not na(p2)
+        l := p2
+        lb := false
+    if not hb and close > h
+        hb := true
+        t := 1
+    if not lb and close < l
+        lb := true
+        t := -1
+    t[1]
+int tr1h = request.security(syminfo.tickerid, "60", trendOf(5), lookahead = barmerge.lookahead_on)
+int tr4h = request.security(syminfo.tickerid, "240", trendOf(5), lookahead = barmerge.lookahead_on)
+
+// 1-minute structure breaks (5-candle swings)
+var float sh1 = na
+var float sl1 = na
+var bool shB1 = true
+var bool slB1 = true
+ph1 = ta.pivothigh(high, 5, 5)
+pl1 = ta.pivotlow(low, 5, 5)
+int brk1 = 0
+if not na(ph1)
+    sh1 := ph1
+    shB1 := false
+if not na(pl1)
+    sl1 := pl1
+    slB1 := false
+if not shB1 and close > sh1
+    shB1 := true
+    brk1 := 1
+if not slB1 and close < sl1
+    slB1 := true
+    brk1 := -1
+
+// open positions and stats: 0 = A 5m, 1 = A 15m, 2 = C 5m, 3 = C 15m
+var array<int> qD = array.new<int>()
+var array<float> qE = array.new<float>()
+var array<float> qS = array.new<float>()
+var array<float> qT = array.new<float>()
+var array<int> qB = array.new<int>()
+var array<int> qG = array.new<int>()
+var array<box> qP = array.new<box>()
+var array<box> qL = array.new<box>()
+var array<int> gW = array.new<int>(4, 0)
+var array<int> gLs = array.new<int>(4, 0)
+var array<float> gR = array.new<float>(4, 0.0)
+gName(int g) => g == 0 ? "A 5m" : g == 1 ? "A 15m" : g == 2 ? "C 5m" : "C 15m"
+
+openPos(int d, float ent, float stp, float tg, int g, string why) =>
+    bool weak = g >= 2
+    float risk = math.abs(ent - stp)
+    color pc = weak ? color.gray : bullC
+    color lc = weak ? color.gray : bearC
+    qD.push(d)
+    qE.push(ent)
+    qS.push(stp)
+    qT.push(tg)
+    qB.push(bar_index)
+    qG.push(g)
+    qP.push(box.new(bar_index, math.max(tg, ent), bar_index + 1, math.min(tg, ent), border_color = color.new(pc, 40), bgcolor = color.new(pc, weak ? 90 : 78)))
+    qL.push(box.new(bar_index, math.max(ent, stp), bar_index + 1, math.min(ent, stp), border_color = color.new(lc, 40), bgcolor = color.new(lc, weak ? 90 : 78)))
+    string card = "OTE confirm " + gName(g) + (d == 1 ? "  LONG  " : "  SHORT  ") + str.format_time(time, "yyyy-MM-dd HH:mm", NY) + "\n" + why + "\nENTRY " + f2(ent) + " · STOP " + f2(stp) + " (" + str.tostring(risk, "#.##") + " pts) · TARGET " + f2(tg) + " · R:R 1:" + str.tostring(math.abs(tg - ent) / risk, "#.##") + (weak ? "\nLOW CONFLUENCE: this grade lost money in the backtest" : "\nA lead, not a proven edge: paper only")
+    label.new(bar_index, d == 1 ? low : high, (d == 1 ? "▲ " : "▼ ") + gName(g) + " 1:" + str.tostring(math.abs(tg - ent) / risk, "#.#"), style = d == 1 ? label.style_label_up : label.style_label_down, color = weak ? color.new(color.gray, 65) : color.new(d == 1 ? bullC : bearC, 10), textcolor = color.white, size = weak ? size.tiny : size.small, tooltip = card)
+    if not weak
+        alert("OTE confirm " + gName(g) + (d == 1 ? " LONG " : " SHORT ") + "entry " + f2(ent) + " stop " + f2(stp) + " target " + f2(tg), alert.freq_once_per_bar_close)
+
+// one engine per timeframe: builds its own candles from the 1m chart, finds the leg, waits for the zone, then for the 1m break
+engine(int tf, int htf, bool on) =>
+    var array<float> cO = array.new<float>()
+    var array<float> cH = array.new<float>()
+    var array<float> cL = array.new<float>()
+    var array<float> cC = array.new<float>()
+    var array<Setup> ss = array.new<Setup>()
+    var int cnt = 0
+    var float wO = na
+    var float wH = na
+    var float wL = na
+    var float wC = na
+    var int wId = na
+    var float sh = na
+    var float sl = na
+    var int shI = -1
+    var int slI = -1
+    var bool shB = true
+    var bool slB = true
+    int id = int(math.floor(time / (tf * 60000)))
+    if barstate.isconfirmed and on
+        if not na(wId) and id != wId
+            cO.push(wO)
+            cH.push(wH)
+            cL.push(wL)
+            cC.push(wC)
+            cnt += 1
+            if cO.size() > 400
+                cO.shift()
+                cH.shift()
+                cL.shift()
+                cC.shift()
+            int n = cO.size()
+            int base = cnt - n
+            if n >= 7
+                bool isH = true
+                bool isL = true
+                for k = n - 7 to n - 1
+                    if cH.get(k) > cH.get(n - 4)
+                        isH := false
+                    if cL.get(k) < cL.get(n - 4)
+                        isL := false
+                if isH
+                    sh := cH.get(n - 4)
+                    shI := cnt - 4
+                    shB := false
+                if isL
+                    sl := cL.get(n - 4)
+                    slI := cnt - 4
+                    slB := false
+            int d = 0
+            int s = -1
+            if not shB and wC > sh
+                shB := true
+                d := 1
+                s := shI
+            if not slB and wC < sl
+                slB := true
+                d := -1
+                s := slI
+            if d != 0 and s >= base
+                int x = s - base
+                float yy = d == 1 ? cH.get(x) : cL.get(x)
+                for k = s - base to n - 1
+                    if d == 1 ? cL.get(k) < cL.get(x) : cH.get(k) > cH.get(x)
+                        x := k
+                yy := d == 1 ? cH.get(x) : cL.get(x)
+                for k = x to n - 1
+                    yy := d == 1 ? math.max(yy, cH.get(k)) : math.min(yy, cL.get(k))
+                int ob = x
+                for j = 0 to 3
+                    int q = x - j
+                    if q >= 0
+                        if d * (cC.get(q) - cO.get(q)) < 0
+                            ob := q
+                            break
+                ss.push(Setup.new(d, d == 1 ? cL.get(x) : cH.get(x), yy, base + x, cH.get(ob), cL.get(ob), cnt - 1, na, false, na))
+            wO := open
+            wH := high
+            wL := low
+            wC := close
+        else if na(wId)
+            wO := open
+            wH := high
+            wL := low
+            wC := close
+        else
+            wH := math.max(wH, high)
+            wL := math.min(wL, low)
+            wC := close
+        wId := id
+        int base2 = cnt - cO.size()
+        if ss.size() > 0
+            for i = ss.size() - 1 to 0
+                Setup s = ss.get(i)
+                bool kill = cnt > s.born + 24
+                if not kill and na(s.tBar)
+                    float lvl = s.y - 0.618 * (s.y - s.x)
+                    if s.d == 1 ? low <= lvl : high >= lvl
+                        s.tBar := bar_index
+                        float z1 = s.y - 0.62 * (s.y - s.x)
+                        float z2 = s.y - 0.79 * (s.y - s.x)
+                        float zLo = math.min(z1, z2)
+                        float zHi = math.max(z1, z2)
+                        s.pd := s.obL <= zHi and s.obH >= zLo
+                        int k0 = math.max(s.xk + 2 - base2, 2)
+                        if not s.pd and k0 <= cO.size() - 1
+                            for k = k0 to cO.size() - 1
+                                float g0 = s.d == 1 ? cH.get(k - 2) : cH.get(k)
+                                float g1 = s.d == 1 ? cL.get(k) : cL.get(k - 2)
+                                if g1 > g0 and g0 <= zHi and g1 >= zLo
+                                    s.pd := true
+                                    break
+                        if showZ
+                            s.zb := box.new(bar_index, zHi, bar_index + 1, zLo, border_color = color.new(zC, 50), bgcolor = color.new(zC, 88), text = str.tostring(tf) + "m OTE" + (s.d == 1 ? " ▲" : " ▼"), text_size = size.tiny, text_color = color.new(zC, 20), text_halign = text.align_left, text_valign = text.align_top)
+                    else
+                        s.y := s.d == 1 ? math.max(s.y, high) : math.min(s.y, low)
+                if not kill and not na(s.tBar)
+                    if not na(s.zb)
+                        s.zb.set_right(bar_index)
+                    if s.d == 1 ? low <= s.x : high >= s.x
+                        kill := true
+                    else if bar_index > s.tBar and brk1 == s.d
+                        kill := true
+                        float stp = s.x - s.d * pad
+                        bool good = s.pd and htf == s.d
+                        if s.d * (close - (s.x + s.y) / 2) < 0 and s.d * (close - stp) >= minRisk and okTime and (good or showC)
+                            openPos(s.d, close, stp, s.y, (good ? 0 : 2) + (tf == 15 ? 1 : 0), str.tostring(tf) + "m leg " + f2(s.x) + " → " + f2(s.y) + ", zone reached, then a 1m break back" + "\nHigher-timeframe trend " + (htf == 1 ? "▲" : htf == -1 ? "▼" : "–") + (htf == s.d ? " ✓" : " ✗") + " · FVG / order block in the zone " + (s.pd ? "✓" : "✗"))
+                if kill
+                    ss.remove(i)
+    cnt
+
+// manage positions first (entry is the previous candle's close, so stop / target start on the next candle): stop first, flat 16:05 ET
+if barstate.isconfirmed and qD.size() > 0
+    for i = qD.size() - 1 to 0
+        int d0 = qD.get(i)
+        float e0 = qE.get(i)
+        float s0 = qS.get(i)
+        float t0 = qT.get(i)
+        float r0 = math.abs(e0 - s0)
+        float r = na
+        string how = ""
+        if d0 == 1 ? low <= s0 : high >= s0
+            r := -1.0
+            how := "stop"
+        else if d0 == 1 ? high >= t0 : low <= t0
+            r := math.abs(t0 - e0) / r0
+            how := "target"
+        else if flatNow
+            r := d0 * (close - e0) / r0
+            how := "16:05 close"
+        qP.get(i).set_right(bar_index)
+        qL.get(i).set_right(bar_index)
+        if not na(r)
+            float rn = r - 0.5 / r0
+            int g = qG.get(i)
+            gR.set(g, gR.get(g) + rn)
+            if rn > 0
+                gW.set(g, gW.get(g) + 1)
+            else
+                gLs.set(g, gLs.get(g) + 1)
+            label.new(bar_index, (d0 == 1) == (how == "stop") ? low : high, (rn > 0 ? "WIN " : "LOSS ") + str.tostring(rn, "+#.##;−#.##") + "R", style = (d0 == 1) == (how == "stop") ? label.style_label_up : label.style_label_down, color = g >= 2 ? color.new(color.gray, 55) : color.new(rn > 0 ? bullC : bearC, 10), textcolor = color.white, size = size.tiny, tooltip = gName(g) + " · " + how + " · after 0.5 pt costs")
+            qD.remove(i)
+            qE.remove(i)
+            qS.remove(i)
+            qT.remove(i)
+            qB.remove(i)
+            qG.remove(i)
+            qP.remove(i)
+            qL.remove(i)
+
+int c5 = engine(5, tr1h, use5)
+int c15 = engine(15, tr4h, use15)
+
+var table st = table.new(position.top_right, 4, 6, bgcolor = color.new(color.black, 75), border_width = 0)
+if barstate.islast
+    table.cell(st, 0, 0, "OTE confirm" + (timeframe.isminutes and timeframe.multiplier == 1 ? " (paper)" : "  ⚠ use a 1m chart"), text_color = color.white, text_size = size.small, text_halign = text.align_left)
+    table.cell(st, 1, 0, "W / L", text_color = color.silver, text_size = size.small)
+    table.cell(st, 2, 0, "Win %", text_color = color.silver, text_size = size.small)
+    table.cell(st, 3, 0, "Avg R", text_color = color.silver, text_size = size.small)
+    for g = 0 to 3
+        int w = gW.get(g)
+        int l = gLs.get(g)
+        float s = gR.get(g)
+        table.cell(st, 0, g + 1, gName(g) + (g >= 2 ? " (weak)" : ""), text_color = g >= 2 ? color.gray : color.white, text_size = size.small, text_halign = text.align_left)
+        table.cell(st, 1, g + 1, str.tostring(w) + " / " + str.tostring(l), text_color = color.white, text_size = size.small)
+        table.cell(st, 2, g + 1, w + l > 0 ? str.tostring(100.0 * w / (w + l), "#") + "%" : "–", text_color = color.white, text_size = size.small)
+        table.cell(st, 3, g + 1, w + l > 0 ? str.tostring(s / (w + l), "+#.##;−#.##") : "–", text_color = s >= 0 ? bullC : bearC, text_size = size.small)

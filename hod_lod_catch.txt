@@ -1,0 +1,277 @@
+//@version=6
+// ─────────────────────────────────────────────────────────────────────────────
+//  HOD / LOD CATCH (NQ / MNQ). Cole + Claude 2026-12-19. Indicator only: it never places orders. Rules match .scripts/hod_lod_catch.py (reclaim, ote).
+//  Why: on NQ the day's FIRST extreme forms by 10:00 on 62% of days and by 10:30 on 80% (2022-26), usually by sweeping the overnight or previous-day high / low.
+//  Setup (9:30-10:45 ET): price sweeps the overnight low (18:00-9:29) or the previous day's RTH low (the open was above it), that sweep is the day's running low,
+//  then a 1m CHoCH up (swing strength 3) closes back above the level → LIMIT at the 0.618 of the reversal leg (leg top keeps updating until filled, 60 candles / 11:30 max).
+//  Stop 2 pts below the sweep, target 1.5R, flat 15:55. Mirror for highs. Grade A = the daily bias agrees (prior close vs 20-day average): the only version that tested positive.
+//  Backtest NQ 2023-26 (708 days): A (bias agrees) 0.618 + 1.5R: 57% won, +0.39R/trade (+0.38 / −0.01 / +0.69), 1.8 trades/month, Combine 62% pass / 0% blown; all setups ≈ 0R.
+//  2025 was flat (−0.01R) and ~350 variants were tried, so treat it as a lead: judge it live by the stats box. One A trade a day.
+//  Use a 1-minute chart with extended hours (overnight high / low needs the 18:00-9:29 candles). Every statement is on ONE line.
+// ─────────────────────────────────────────────────────────────────────────────
+indicator("HOD / LOD catch (NQ)", shorttitle = "HOD/LOD", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500, max_bars_back = 500)
+
+gS = "Setup"
+useON = input.bool(true, "Level: overnight high / low (18:00-9:29 ET)", group = gS)
+usePD = input.bool(true, "Level: previous day high / low (9:30-16:00)", group = gS)
+tEnd = input.int(1045, "CHoCH until (HHMM, New York)", group = gS)
+lenS = input.int(3, "Swing strength for the 1m CHoCH (candles each side)", minval = 2, maxval = 10, group = gS)
+gO = "Orders"
+fibE = input.float(0.618, "Limit at fib of the reversal leg", options = [0.5, 0.618, 0.705], group = gO)
+waitN = input.int(60, "Cancel the limit after (candles)", minval = 5, maxval = 120, group = gO)
+pad = input.float(2, "Stop beyond the sweep (points)", minval = 0, group = gO)
+tgtM = input.string("1.5R", "Take profit", options = ["1R", "1.5R", "2R", "3R", "Fib 0 (leg end)", "Fib -0.5"], group = gO)
+minRisk = input.float(4, "Min risk (points)", minval = 1, group = gO)
+maxRisk = input.float(100, "Max risk (points)", minval = 10, group = gO)
+needBias = input.bool(true, "Grade A only when the daily bias agrees (tested)", group = gO)
+showX = input.bool(true, "Also show setups AGAINST the daily bias (grey, ≈ 0R in backtest)", group = gO)
+gK = "Look"
+bullC = input.color(#26a69a, "Long", group = gK)
+bearC = input.color(#ef5350, "Short", group = gK)
+lvC = input.color(#90a4ae, "Levels", group = gK)
+showLv = input.bool(true, "Draw overnight and previous-day high / low", group = gK)
+
+string NY = "America/New_York"
+int nyMin = hour(time, NY) * 60 + minute(time, NY)
+int hhmm = hour(time, NY) * 100 + minute(time, NY)
+f2(float v) => str.tostring(v, format.mintick)
+bool rth = nyMin >= 570 and nyMin < 960
+bool newDay = rth and not rth[1]
+bool onBar = nyMin >= 1080 or nyMin < 570
+int trD = request.security(syminfo.tickerid, "D", close[1] > ta.sma(close, 20)[1] ? 1 : -1, lookahead = barmerge.lookahead_on)
+
+// ── levels: overnight and previous-day high / low, today's running high / low ──
+var float onHb = na
+var float onLb = na
+var float onH = na
+var float onL = na
+var float dH = na
+var float dL = na
+var float pdH = na
+var float pdL = na
+var float dOpen = na
+var array<line> lvL = array.new<line>()
+var bool doneA = false
+var bool doneX = false
+if onBar and not onBar[1]
+    onHb := high
+    onLb := low
+else if onBar
+    onHb := math.max(nz(onHb, high), high)
+    onLb := math.min(nz(onLb, low), low)
+if newDay
+    pdH := dH
+    pdL := dL
+    onH := onHb
+    onL := onLb
+    dH := high
+    dL := low
+    dOpen := open
+    doneA := false
+    doneX := false
+    lvL.clear()
+    if showLv
+        if useON
+            lvL.push(line.new(bar_index, onH, bar_index + 1, onH, color = color.new(lvC, 20), style = line.style_dashed))
+            lvL.push(line.new(bar_index, onL, bar_index + 1, onL, color = color.new(lvC, 20), style = line.style_dashed))
+            label.new(bar_index, onH, "ON high", style = label.style_label_right, color = color(na), textcolor = lvC, size = size.tiny)
+            label.new(bar_index, onL, "ON low", style = label.style_label_right, color = color(na), textcolor = lvC, size = size.tiny)
+        if usePD and not na(pdH)
+            lvL.push(line.new(bar_index, pdH, bar_index + 1, pdH, color = color.new(lvC, 40), style = line.style_dotted))
+            lvL.push(line.new(bar_index, pdL, bar_index + 1, pdL, color = color.new(lvC, 40), style = line.style_dotted))
+            label.new(bar_index, pdH, "PDH", style = label.style_label_right, color = color(na), textcolor = lvC, size = size.tiny)
+            label.new(bar_index, pdL, "PDL", style = label.style_label_right, color = color(na), textcolor = lvC, size = size.tiny)
+else if rth
+    dH := math.max(dH, high)
+    dL := math.min(dL, low)
+if rth and lvL.size() > 0
+    for l in lvL
+        l.set_x2(bar_index)
+
+// ── 1m structure: close beyond the last unbroken swing; CHoCH = break against the prior trend ──
+float ph = ta.pivothigh(high, lenS, lenS)
+float pl = ta.pivotlow(low, lenS, lenS)
+var float sh = na
+var float sl = na
+var int shI = na
+var int slI = na
+var bool shB = true
+var bool slB = true
+var int trend = 0
+if not na(ph)
+    sh := ph
+    shI := bar_index - lenS
+    shB := false
+if not na(pl)
+    sl := pl
+    slI := bar_index - lenS
+    slB := false
+int trPrev = trend
+bool upOK = not shB and close > sh
+bool dnOK = not slB and close < sl
+bool bullBrk = upOK and (not dnOK or close >= open)
+bool bearBrk = dnOK and not bullBrk
+int brkFrom = bullBrk ? shI : bearBrk ? slI : na
+if bullBrk
+    shB := true
+    trend := 1
+if bearBrk
+    slB := true
+    trend := -1
+
+// ── slots: 0 = grade A (bias agrees), 1 = against the bias (grey). Each: one pending limit, then one position ──
+var array<int> pD = array.from(0, 0)
+var array<float> pX = array.from(0.0, 0.0)
+var array<float> pY = array.from(0.0, 0.0)
+var array<int> pB = array.from(0, 0)
+var array<string> pI = array.from("", "")
+var array<line> pLn = array.new<line>(2)
+var array<int> qD = array.from(0, 0)
+var array<float> qE = array.from(0.0, 0.0)
+var array<float> qS = array.from(0.0, 0.0)
+var array<float> qT = array.from(0.0, 0.0)
+var array<int> qB = array.from(0, 0)
+var array<box> qP = array.new<box>(2)
+var array<box> qL = array.new<box>(2)
+var array<int> gW = array.from(0, 0)
+var array<int> gLs = array.from(0, 0)
+var array<float> gR = array.from(0.0, 0.0)
+var int nSet = 0
+var int nFill = 0
+
+closePos(int g, float r, string how) =>
+    float risk = math.abs(qE.get(g) - qS.get(g))
+    float rn = r - 0.5 / risk
+    gR.set(g, gR.get(g) + rn)
+    if rn > 0
+        gW.set(g, gW.get(g) + 1)
+    else
+        gLs.set(g, gLs.get(g) + 1)
+    int d = qD.get(g)
+    bool up = (d == 1) != (how == "stop")
+    label.new(bar_index, up ? high : low, (rn > 0 ? "WIN " : "LOSS ") + str.tostring(rn, "+#.##;−#.##") + "R", style = up ? label.style_label_down : label.style_label_up, color = color.new(g == 1 ? color.gray : rn > 0 ? bullC : bearC, g == 1 ? 55 : 10), textcolor = color.white, size = size.tiny, tooltip = (g == 0 ? "A" : "against bias") + " · " + how + " · after 0.5 pt costs")
+    qP.get(g).set_right(bar_index)
+    qL.get(g).set_right(bar_index)
+    qD.set(g, 0)
+
+// pending limits: fill at the fib of the leg (leg end from the previous candle), cancel after waitN candles or 11:30
+for g = 0 to 1
+    int d = pD.get(g)
+    if d != 0
+        float x = pX.get(g)
+        float y = pY.get(g)
+        float ent = y - d * fibE * math.abs(y - x)
+        float stp = x - d * pad
+        float risk = math.abs(ent - stp)
+        bool hit = d == 1 ? low <= ent : high >= ent
+        if hit
+            pLn.get(g).set_x2(bar_index)
+            pD.set(g, 0)
+            if risk >= minRisk and risk <= maxRisk
+                float leg = math.abs(y - x)
+                float tg = tgtM == "1R" ? ent + d * risk : tgtM == "1.5R" ? ent + d * 1.5 * risk : tgtM == "2R" ? ent + d * 2 * risk : tgtM == "3R" ? ent + d * 3 * risk : tgtM == "Fib 0 (leg end)" ? (d * (y - ent) >= risk ? y : ent + d * risk) : y + d * 0.5 * leg
+                bool ex = g == 1
+                qD.set(g, d)
+                qE.set(g, ent)
+                qS.set(g, stp)
+                qT.set(g, tg)
+                qB.set(g, bar_index)
+                qP.set(g, box.new(bar_index, tg, bar_index + 1, ent, border_color = color.new(ex ? color.gray : bullC, 40), bgcolor = color.new(ex ? color.gray : bullC, ex ? 90 : 78)))
+                qL.set(g, box.new(bar_index, ent, bar_index + 1, stp, border_color = color.new(ex ? color.gray : bearC, 40), bgcolor = color.new(ex ? color.gray : bearC, ex ? 90 : 78)))
+                label.new(bar_index, ent, (d == 1 ? "▲ " : "▼ ") + (ex ? "vs bias" : "A") + " 1:" + str.tostring(math.abs(tg - ent) / risk, "#.#"), style = d == 1 ? label.style_label_upper_right : label.style_label_lower_right, color = color.new(ex ? color.gray : d == 1 ? bullC : bearC, ex ? 65 : 10), textcolor = color.white, size = ex ? size.tiny : size.small, tooltip = pI.get(g) + "\nFILLED " + str.format_time(time, "HH:mm", NY) + " at fib " + str.tostring(fibE) + "\nENTRY " + f2(ent) + " · STOP " + f2(stp) + " (" + str.tostring(risk, "#.##") + " pts) · TARGET " + f2(tg) + " · R:R 1:" + str.tostring(math.abs(tg - ent) / risk, "#.##"))
+                if g == 0
+                    doneA := true
+                    nFill += 1
+                    alert("HOD/LOD A " + (d == 1 ? "LONG" : "SHORT") + " filled " + f2(ent) + " stop " + f2(stp) + " target " + f2(tg), alert.freq_once_per_bar_close)
+                else
+                    doneX := true
+                if d == 1 ? low <= stp : high >= stp
+                    closePos(g, -1.0, "stop")
+        else if bar_index - pB.get(g) > waitN or nyMin >= 690
+            pLn.get(g).set_x2(bar_index)
+            pLn.get(g).set_color(color.new(color.gray, 70))
+            pD.set(g, 0)
+        else
+            pY.set(g, d == 1 ? math.max(y, high) : math.min(y, low))
+            pLn.get(g).set_x2(bar_index)
+            float ent2 = pY.get(g) - d * fibE * math.abs(pY.get(g) - x)
+            pLn.get(g).set_y1(ent2)
+            pLn.get(g).set_y2(ent2)
+
+// open positions: stop first, target, flat 15:55
+for g = 0 to 1
+    int d = qD.get(g)
+    if d != 0 and bar_index > qB.get(g)
+        float e = qE.get(g)
+        float s = qS.get(g)
+        float t = qT.get(g)
+        qP.get(g).set_right(bar_index)
+        qL.get(g).set_right(bar_index)
+        if d == 1 ? low <= s : high >= s
+            closePos(g, -1.0, "stop")
+        else if d == 1 ? high >= t : low <= t
+            closePos(g, math.abs(t - e) / math.abs(e - s), "target")
+        else if nyMin >= 955
+            closePos(g, d * (close - e) / math.abs(e - s), "15:55 close")
+
+// new setup: sweep of a level (the day's running extreme) → 1m CHoCH back inside, 9:30-tEnd
+if barstate.isconfirmed and rth and hhmm <= tEnd and (bullBrk or bearBrk) and trPrev == (bullBrk ? -1 : 1) and not na(brkFrom) and bar_index - brkFrom <= 300
+    int d = bullBrk ? 1 : -1
+    int n = math.min(bar_index - brkFrom, 300)
+    float ext = d == 1 ? low : high
+    for k = 0 to n
+        if nyMin[k] < 570 or nyMin[k] >= 960
+            break
+        ext := d == 1 ? math.min(ext, low[k]) : math.max(ext, high[k])
+    float run = d == 1 ? dL : dH
+    string lv = ""
+    float lvP = na
+    if d == 1
+        if useON and not na(onL) and ext < onL and dOpen > onL and close > onL
+            lv := "overnight low"
+            lvP := onL
+        else if usePD and not na(pdL) and ext < pdL and dOpen > pdL and close > pdL
+            lv := "previous-day low"
+            lvP := pdL
+    else
+        if useON and not na(onH) and ext > onH and dOpen < onH and close < onH
+            lv := "overnight high"
+            lvP := onH
+        else if usePD and not na(pdH) and ext > pdH and dOpen < pdH and close < pdH
+            lv := "previous-day high"
+            lvP := pdH
+    if lv != "" and ext == run
+        bool agree = trD == d or not needBias
+        int g = agree ? 0 : 1
+        bool free = pD.get(g) == 0 and qD.get(g) == 0 and (g == 0 ? not doneA : not doneX)
+        if free and (g == 0 or showX)
+            nSet += g == 0 ? 1 : 0
+            float y0 = d == 1 ? high : low
+            float ent0 = y0 - d * fibE * math.abs(y0 - ext)
+            string why = (g == 0 ? "A" : "AGAINST the daily bias (grey)") + "  " + (d == 1 ? "LONG" : "SHORT") + "  " + str.format_time(time, "yyyy-MM-dd HH:mm", NY) + "\nSWEPT the " + lv + " " + f2(lvP) + " → day's " + (d == 1 ? "low " : "high ") + f2(ext) + ", closed back " + (d == 1 ? "above" : "below") + " it\n1m CHoCH " + (d == 1 ? "up" : "down") + " · daily bias " + (trD == 1 ? "▲" : "▼") + (trD == d ? " ✓" : " ✗")
+            pD.set(g, d)
+            pX.set(g, ext)
+            pY.set(g, y0)
+            pB.set(g, bar_index)
+            pI.set(g, why)
+            pLn.set(g, line.new(bar_index, ent0, bar_index + 1, ent0, color = color.new(g == 1 ? color.gray : color.orange, 20), style = line.style_dotted, width = 2))
+            label.new(bar_index, d == 1 ? low : high, (d == 1 ? "▲ setup " : "▼ setup ") + (g == 0 ? "A" : "vs bias"), style = d == 1 ? label.style_label_up : label.style_label_down, color = color.new(g == 1 ? color.gray : color.orange, g == 1 ? 75 : 30), textcolor = color.white, size = size.tiny, tooltip = why + "\nWAITING: limit at fib " + str.tostring(fibE) + " = " + f2(ent0) + " (moves with the leg until filled; cancels after " + str.tostring(waitN) + " candles or 11:30)")
+            if g == 0
+                alert("HOD/LOD A setup " + (d == 1 ? "LONG" : "SHORT") + ": swept " + lv + ", limit " + f2(ent0), alert.freq_once_per_bar_close)
+
+var table st = table.new(position.top_right, 4, 5, bgcolor = color.new(color.black, 75), border_width = 0)
+if barstate.islast
+    table.cell(st, 0, 0, "HOD / LOD catch" + (timeframe.isminutes and timeframe.multiplier == 1 ? "" : "  ⚠ use 1m"), text_color = color.white, text_size = size.small, text_halign = text.align_left)
+    table.cell(st, 1, 0, "W / L", text_color = color.silver, text_size = size.small)
+    table.cell(st, 2, 0, "Win %", text_color = color.silver, text_size = size.small)
+    table.cell(st, 3, 0, "Avg R", text_color = color.silver, text_size = size.small)
+    for g = 0 to 1
+        int w = gW.get(g)
+        int l = gLs.get(g)
+        float s = gR.get(g)
+        table.cell(st, 0, g + 1, g == 0 ? "A (bias agrees)" : "Against bias", text_color = g == 1 ? color.gray : color.white, text_size = size.small, text_halign = text.align_left)
+        table.cell(st, 1, g + 1, str.tostring(w) + " / " + str.tostring(l), text_color = color.white, text_size = size.small)
+        table.cell(st, 2, g + 1, w + l > 0 ? str.tostring(100.0 * w / (w + l), "#") + "%" : "–", text_color = color.white, text_size = size.small)
+        table.cell(st, 3, g + 1, w + l > 0 ? str.tostring(s / (w + l), "+#.##;−#.##") : "–", text_color = s >= 0 ? bullC : bearC, text_size = size.small)
+    table.cell(st, 0, 3, "Backtest A: 57% won, +0.39R, ~2/month", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(st, 0, 4, "Check: " + str.tostring(nSet) + " A setups · " + str.tostring(nFill) + " filled · bias today " + (trD == 1 ? "▲ longs" : "▼ shorts"), text_color = color.silver, text_size = size.small, text_halign = text.align_left)

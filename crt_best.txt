@@ -1,0 +1,185 @@
+//@version=6
+// ─────────────────────────────────────────────────────────────────────────────
+//  CRT BEST (NQ / MNQ). Cole + Claude 2026-12-16. Indicator only: it never places orders.
+//  Candle A (default 4H) = the range. Candle B wicks beyond ONE side of A, its CLOSE is inside A's BODY. B may not sweep both sides. (The 25% distance rule was removed 2026-12-26 at Cole's request; none of the three CRT videos uses it.)
+//  Entry at B's close (best tested entry; 50% of B's body lost money on every timeframe), stop 2 pts beyond B's wick, take profit = A's other side. Exit by the end of candle C or 15:55 ET.
+//  Grades on the main timeframe: A++ = daily bias agrees + rejection wick ≥ 40% of B · A+ = one of them · A = none. All counted.
+//  2026-12-26: grade R added = same rules, but B closes inside A's RANGE and outside its BODY. Tracked side by side with Cole's body rule; nothing else changed.
+//  Real CME NQ, Feb 2022 - Dec 2026, after 0.5 pt cost: BODY -0.07R (574 trades, 45% won) · R (range only) +0.05R (659 trades, 47% won). Neither is a proven edge. The older +0.10R came from incomplete data.
+//  At least 'Trades per session' (default 3) per session, 24h: grey grade C extras = the same CRT on 1H and 15m candles (1H CRT + bias: +0.04-0.06R; 15m: untested).
+//  Every setup is shown (overlapping positions allowed). Use a 1m-5m chart. Every statement is on ONE line.
+// ─────────────────────────────────────────────────────────────────────────────
+indicator("CRT best (NQ)", shorttitle = "CRT", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500)
+
+gS = "CRT setup"
+crtTF = input.timeframe("240", "Main CRT candle timeframe", options = ["60", "240", "D"], group = gS)
+tgtM  = input.string("Opposite side of A", "Take profit", options = ["Opposite side of A", "A's 50%", "1R", "1.5R"], group = gS)
+pad   = input.float(2, "Stop beyond B's wick (points)", minval = 0, group = gS)
+showR = input.bool(true, "Also show closes inside the RANGE only (grade R)", group = gS, tooltip = "Grades A++ to A = B closes inside A's body (Cole's rule). R = inside the range but outside the body. Compare them in the stats box.")
+all24 = input.bool(true, "24 hours (all sessions)", group = gS, tooltip = "Sessions (ET): 18-20, 20-03, 03-06, 06-09:30, 9:30-16.")
+minRisk = input.float(4, "Min risk (points)", minval = 1, group = gS)
+gX = "Extras (fill each session)"
+showC = input.bool(true, "Fill each session with EXTRA CRTs (grade C, grey)", group = gX)
+tfC1  = input.timeframe("60", "Extra CRT timeframe 1", group = gX)
+tfC2  = input.timeframe("15", "Extra CRT timeframe 2", group = gX)
+maxC  = input.int(3, "Trades per session (extras fill up to this)", minval = 1, maxval = 20, group = gX)
+gK = "Look"
+bullC = input.color(#26a69a, "Long", group = gK)
+bearC = input.color(#ef5350, "Short", group = gK)
+rngC  = input.color(#90a4ae, "CRT range", group = gK)
+
+string NY = "America/New_York"
+int nyMin = hour(time, NY) * 60 + minute(time, NY)
+f2(float v) => str.tostring(v, format.mintick)
+bool okTime = not (nyMin >= 950 and nyMin < 1085) and (all24 or (nyMin >= 570 and nyMin < 950))
+bool flatNow = nyMin >= 955 and nyMin < 1080
+int tSess = time + 6 * 3600000
+int sessN = nyMin >= 1080 and nyMin < 1200 ? 1 : nyMin >= 1200 or nyMin < 180 ? 2 : nyMin < 360 ? 3 : nyMin < 570 ? 4 : 5
+int sessKey = (dayofmonth(tSess, NY) + 100 * month(tSess, NY) + 10000 * year(tSess, NY)) * 10 + sessN
+var int cKey = na
+var int cCnt = 0
+if na(cKey) or cKey != sessKey
+    cKey := sessKey
+    cCnt := 0
+int dBias = request.security(syminfo.tickerid, "D", close[1] > ta.sma(close, 20)[1] ? 1 : -1, lookahead = barmerge.lookahead_on)
+
+// last two COMPLETED candles of a timeframe (A = [2], B = [1]); non-repainting
+crtData(string tf) => request.security(syminfo.tickerid, tf, [high[2], low[2], open[2], close[2], open[1], high[1], low[1], close[1], time], lookahead = barmerge.lookahead_on)
+[aH, aL, aO, aC, bO, bH, bL, bC, cT] = crtData(crtTF)
+[aH1, aL1, aO1, aC1, bO1, bH1, bL1, bC1, cT1] = crtData(tfC1)
+[aH2, aL2, aO2, aC2, bO2, bH2, bL2, bC2, cT2] = crtData(tfC2)
+
+// CRT direction: −1 = B swept A's high (short), +1 = B swept A's low (long), 0 = none
+crtDir(float h2, float l2, float o2, float c2, float o1, float h1, float l1, float c1) =>
+    bool up = h1 > h2 and c1 < h2 and l1 >= l2
+    bool dn = l1 < l2 and c1 > l2 and h1 <= h2
+    up ? -1 : dn ? 1 : 0
+
+var array<int> qD = array.new<int>()
+var array<float> qE = array.new<float>()
+var array<float> qS = array.new<float>()
+var array<float> qT = array.new<float>()
+var array<float> qR = array.new<float>()
+var array<int> qB = array.new<int>()
+var array<int> qX = array.new<int>()
+var array<int> qG = array.new<int>()
+var array<box> qP = array.new<box>()
+var array<box> qL = array.new<box>()
+var array<int> gW = array.new<int>(5, 0)
+var array<int> gLs = array.new<int>(5, 0)
+var array<float> gR = array.new<float>(5, 0.0)
+gName(int gi) => gi == 0 ? "A++" : gi == 1 ? "A+" : gi == 2 ? "A" : gi == 3 ? "C" : "R"
+
+tryCRT(string tf, float h2, float l2, float o2, float c2, float o1, float h1, float l1, float c1, int ct, bool main) =>
+    int d = crtDir(h2, l2, o2, c2, o1, h1, l1, c1)
+    bool inB = c1 > math.min(o2, c2) and c1 < math.max(o2, c2)
+    if d != 0 and okTime and (main ? inB or showR : inB and showC and cCnt < maxC)
+        float mid = (h2 + l2) / 2
+        float stp = d == -1 ? h1 + pad : l1 - pad
+        float ent = c1
+        float risk = math.abs(ent - stp)
+        float tg = tgtM == "Opposite side of A" ? (d == -1 ? l2 : h2) : tgtM == "A's 50%" ? mid : ent + d * (tgtM == "1R" ? 1.0 : 1.5) * risk
+        float wk = d == -1 ? (h1 - math.max(o1, c1)) / math.max(h1 - l1, syminfo.mintick) : (math.min(o1, c1) - l1) / math.max(h1 - l1, syminfo.mintick)
+        bool bias = dBias == d
+        int gi = not main ? 3 : not inB ? 4 : bias and wk >= 0.4 ? 0 : bias or wk >= 0.4 ? 1 : 2
+        if risk >= minRisk and d * (tg - ent) > 0
+            int tfMs = timeframe.in_seconds(tf) * 1000
+            box.new(ct - 2 * tfMs, h2, ct, l2, xloc = xloc.bar_time, border_color = color.new(rngC, main ? 40 : 75), bgcolor = color.new(rngC, main ? 92 : 97), text = "CRT " + tf + (d == -1 ? " ▼" : " ▲"), text_size = size.tiny, text_color = color.new(rngC, main ? 20 : 60), text_halign = text.align_left, text_valign = text.align_top)
+            qD.push(d)
+            qE.push(ent)
+            qS.push(stp)
+            qT.push(tg)
+            qR.push(risk)
+            qB.push(bar_index)
+            qX.push(ct + tfMs)
+            qG.push(gi)
+            qP.push(box.new(bar_index, tg, bar_index + 1, ent, border_color = color.new(main ? bullC : color.gray, 40), bgcolor = color.new(main ? bullC : color.gray, main ? 78 : 90)))
+            qL.push(box.new(bar_index, ent, bar_index + 1, stp, border_color = color.new(main ? bearC : color.gray, 40), bgcolor = color.new(main ? bearC : color.gray, main ? 78 : 90)))
+            string why = "CRT " + tf + "  " + gName(gi) + "  " + (d == 1 ? "LONG" : "SHORT") + "  " + str.format_time(time, "yyyy-MM-dd HH:mm", NY) + "\nA: high " + f2(h2) + " · low " + f2(l2) + " · 50% " + f2(mid) + "\nB swept A's " + (d == -1 ? "high to " + f2(h1) : "low to " + f2(l1)) + " and closed back inside A's " + (inB ? "body" : "RANGE only (outside its body)") + " at " + f2(c1) + "\nRejection wick " + str.tostring(wk * 100, "#") + "% of B · daily bias " + (dBias == 1 ? "▲" : "▼") + (bias ? " ✓" : " ✗") + "\nENTRY " + f2(ent) + " (B's close) · STOP " + f2(stp) + " (" + str.tostring(risk, "#.##") + " pts) · TARGET " + f2(tg) + " (" + tgtM + ") · R:R 1:" + str.tostring(math.abs(tg - ent) / risk, "#.##") + (main ? (inB ? "\nReal CME data (4H, body rule): -0.07R/trade, 45% won" : "\nReal CME data (4H, range only): +0.05R/trade, 47% won") : "\nEXTRA (grade C): lower-timeframe CRT to fill the session; weak / untested edge")
+            label.new(bar_index, ent, (d == 1 ? "▲ " : "▼ ") + "CRT " + tf + " " + gName(gi) + " 1:" + str.tostring(math.abs(tg - ent) / risk, "#.#"), style = d == 1 ? label.style_label_upper_right : label.style_label_lower_right, color = color.new(main ? (d == 1 ? bullC : bearC) : color.gray, main ? 15 : 65), textcolor = color.white, size = main ? size.small : size.tiny, tooltip = why)
+            if main
+                alert("CRT " + tf + (d == 1 ? " LONG " : " SHORT ") + gName(gi) + " entry " + f2(ent) + " stop " + f2(stp) + " target " + f2(tg), alert.freq_once_per_bar_close)
+            1
+        else
+            0
+    else
+        0
+
+bool new0 = ta.change(cT) != 0
+bool new1 = ta.change(cT1) != 0
+bool new2 = ta.change(cT2) != 0
+if new0 and not na(aH)
+    cCnt += tryCRT(crtTF, aH, aL, aO, aC, bO, bH, bL, bC, cT, true)
+if new1 and not na(aH1)
+    cCnt += tryCRT(tfC1, aH1, aL1, aO1, aC1, bO1, bH1, bL1, bC1, cT1, false)
+if new2 and not na(aH2)
+    cCnt += tryCRT(tfC2, aH2, aL2, aO2, aC2, bO2, bH2, bL2, bC2, cT2, false)
+
+// manage every open position: stop first (entry is B's close = before this candle); exit by the end of candle C or 15:55 ET
+if qD.size() > 0
+    for i = qD.size() - 1 to 0
+        int d0 = qD.get(i)
+        float e0 = qE.get(i)
+        float s0 = qS.get(i)
+        float t0 = qT.get(i)
+        float r0 = qR.get(i)
+        float r = na
+        string how = ""
+        if d0 == 1 ? low <= s0 : high >= s0
+            r := -1.0
+            how := "stop"
+        else if d0 == 1 ? high >= t0 : low <= t0
+            r := math.abs(t0 - e0) / r0
+            how := "target"
+        else if time_close >= qX.get(i) or flatNow
+            r := d0 * (close - e0) / r0
+            how := flatNow ? "15:55 flat" : "end of candle C"
+        qP.get(i).set_right(bar_index)
+        qL.get(i).set_right(bar_index)
+        if not na(r)
+            float rn = r - 0.5 / r0
+            int g0 = qG.get(i)
+            gR.set(g0, gR.get(g0) + rn)
+            if rn > 0
+                gW.set(g0, gW.get(g0) + 1)
+            else
+                gLs.set(g0, gLs.get(g0) + 1)
+            label.new(bar_index, d0 == 1 ? (how == "stop" ? low : high) : (how == "stop" ? high : low), (rn > 0 ? "WIN " : "LOSS ") + str.tostring(rn, "+#.##;−#.##") + "R", style = (d0 == 1) == (how == "stop") ? label.style_label_up : label.style_label_down, color = color.new(g0 == 3 ? color.gray : rn > 0 ? bullC : bearC, g0 == 3 ? 55 : 10), textcolor = color.white, size = size.tiny, tooltip = gName(g0) + " · " + how + " · after 0.5 pt costs")
+            qD.remove(i)
+            qE.remove(i)
+            qS.remove(i)
+            qT.remove(i)
+            qR.remove(i)
+            qB.remove(i)
+            qX.remove(i)
+            qG.remove(i)
+            qP.remove(i)
+            qL.remove(i)
+
+// stats by grade
+var table st = table.new(position.top_right, 4, 9, bgcolor = color.new(color.black, 75), border_width = 0)
+if barstate.islast
+    table.cell(st, 0, 0, "CRT best · " + crtTF + (timeframe.in_seconds() >= timeframe.in_seconds(tfC2) ? "  ⚠ use a 1m-5m chart" : ""), text_color = color.white, text_size = size.small, text_halign = text.align_left)
+    table.cell(st, 1, 0, "W / L", text_color = color.silver, text_size = size.small)
+    table.cell(st, 2, 0, "Win %", text_color = color.silver, text_size = size.small)
+    table.cell(st, 3, 0, "Avg R", text_color = color.silver, text_size = size.small)
+    int tw = 0
+    int tl = 0
+    float ts = 0.0
+    for gi = 0 to 4
+        int w = gW.get(gi)
+        int l = gLs.get(gi)
+        float s = gR.get(gi)
+        if gi < 3
+            tw += w
+            tl += l
+            ts += s
+        table.cell(st, 0, gi + 1, gi == 3 ? "C (extra " + tfC1 + " / " + tfC2 + ")" : gi == 4 ? "R (range only)" : gName(gi), text_color = gi == 3 ? color.gray : color.white, text_size = size.small, text_halign = text.align_left)
+        table.cell(st, 1, gi + 1, str.tostring(w) + " / " + str.tostring(l), text_color = color.white, text_size = size.small)
+        table.cell(st, 2, gi + 1, w + l > 0 ? str.tostring(100.0 * w / (w + l), "#") + "%" : "–", text_color = color.white, text_size = size.small)
+        table.cell(st, 3, gi + 1, w + l > 0 ? str.tostring(s / (w + l), "+#.##;−#.##") : "–", text_color = s >= 0 ? bullC : bearC, text_size = size.small)
+    table.cell(st, 0, 6, "Body rule (A++ to A)", text_color = color.white, text_size = size.small, text_halign = text.align_left)
+    table.cell(st, 1, 6, str.tostring(tw) + " / " + str.tostring(tl), text_color = color.white, text_size = size.small)
+    table.cell(st, 2, 6, tw + tl > 0 ? str.tostring(100.0 * tw / (tw + tl), "#") + "%" : "–", text_color = color.white, text_size = size.small)
+    table.cell(st, 3, 6, tw + tl > 0 ? str.tostring(ts / (tw + tl), "+#.##;−#.##") : "–", text_color = ts >= 0 ? bullC : bearC, text_size = size.small)
+    table.cell(st, 0, 7, "Body total R " + str.tostring(ts, "+#.##;−#.##"), text_color = color.silver, text_size = size.small, text_halign = text.align_left)
