@@ -1,7 +1,7 @@
 //@version=6
 // ─────────────────────────────────────────────────────────────────────────────
 //  CRT BEST (NQ / MNQ). Cole + Claude 2026-12-16. Indicator only: it never places orders.
-//  Candle A (default 4H) = the range. Candle B wicks beyond ONE side of A, its CLOSE is inside A's BODY, and it stays ≥ 25% of A's range away from A's other side (Cole's rules).
+//  Candle A (default 4H) = the range. Candle B wicks beyond ONE side of A, its CLOSE is inside A's BODY. B may not sweep both sides. (The 25% distance rule was removed 2026-12-26 at Cole's request; none of the three CRT videos uses it.)
 //  Entry at B's close (best tested entry; 50% of B's body lost money on every timeframe), stop 2 pts beyond B's wick, take profit = A's other side. Exit by the end of candle C or 15:55 ET.
 //  Grades on the main timeframe: A++ = daily bias agrees + rejection wick ≥ 40% of B · A+ = one of them · A = none. All counted.
 //  2026-12-26: grade R added = same rules, but B closes inside A's RANGE and outside its BODY. Tracked side by side with Cole's body rule; nothing else changed.
@@ -16,7 +16,6 @@ crtTF = input.timeframe("240", "Main CRT candle timeframe", options = ["60", "24
 tgtM  = input.string("Opposite side of A", "Take profit", options = ["Opposite side of A", "A's 50%", "1R", "1.5R"], group = gS)
 pad   = input.float(2, "Stop beyond B's wick (points)", minval = 0, group = gS)
 showR = input.bool(true, "Also show closes inside the RANGE only (grade R)", group = gS, tooltip = "Grades A++ to A = B closes inside A's body (Cole's rule). R = inside the range but outside the body. Compare them in the stats box.")
-farMin = input.float(25, "B must stay this far from A's other side (% of A)", minval = 0, maxval = 90, group = gS)
 all24 = input.bool(true, "24 hours (all sessions)", group = gS, tooltip = "Sessions (ET): 18-20, 20-03, 03-06, 06-09:30, 9:30-16.")
 minRisk = input.float(4, "Min risk (points)", minval = 1, group = gS)
 gX = "Extras (fill each session)"
@@ -52,9 +51,8 @@ crtData(string tf) => request.security(syminfo.tickerid, tf, [high[2], low[2], o
 
 // CRT direction: −1 = B swept A's high (short), +1 = B swept A's low (long), 0 = none
 crtDir(float h2, float l2, float o2, float c2, float o1, float h1, float l1, float c1) =>
-    float rA = math.max(h2 - l2, syminfo.mintick)
-    bool up = h1 > h2 and c1 < h2 and l1 >= l2 and (l1 - l2) / rA * 100 >= farMin
-    bool dn = l1 < l2 and c1 > l2 and h1 <= h2 and (h2 - h1) / rA * 100 >= farMin
+    bool up = h1 > h2 and c1 < h2 and l1 >= l2
+    bool dn = l1 < l2 and c1 > l2 and h1 <= h2
     up ? -1 : dn ? 1 : 0
 
 var array<int> qD = array.new<int>()
