@@ -1,21 +1,22 @@
 //@version=6
 // ─────────────────────────────────────────────────────────────────────────────
-//  SIX MODELS REVIEW v1 (NQ / MNQ). Cole + Claude 2026-12-26. (The "version=6" line above is TradingView's Pine language, not this script.) Indicator only: it never places orders. Use a 1-MINUTE chart.
+//  SIX MODELS REVIEW v2 (MNQ, 1-MINUTE CHART). Cole + Claude 2026-12-26. (The "version=6" line above is TradingView's Pine language, not this script.) Indicator only: it never places orders. Trades are taken off the 1-minute MNQ chart; bigger timeframes are only for bias, zones and levels.
 //  Same five models as "five_models v4.1", plus ORB. Made so Cole can correct each model trade by trade. Every trade has an ID like "CRT 12/26 #2" (number restarts at 6 PM ET). Hover a label for the reason, the checks, entry, stop and target.
-//  CRT  = 1H / 4H candle 2 sweeps one side of candle 1 and closes inside its BODY, then a 1m break or 1m inverse FVG. Stop past the sweep, target the other side of candle 1. Grey if it fights a straight trend, or if 15m, 1H, 4H and daily all disagree.
+//  CRT  = 1H / 4H candle 2 sweeps one side of candle 1 and closes inside its BODY, then a 1m break or 1m inverse FVG. Stop past the sweep, target the other side of candle 1. Grey if it fights a straight trend or the weighted bias.
 //  ICT  = a key level is swept, a 1m break of structure leaves an FVG, entry when price returns to that FVG. Stop past the sweep, target the NEAREST level ahead (yesterday, Asia, London, 4H, 1H, 15m high / low); no level = no trade. Grey against trend / bias, like CRT.
-//  OTE  = 5m / 15m leg, pullback into 62-79%, then a 1m break back. Stop past the leg start, target the leg end.
+//  OTE  = 5m / 15m leg, pullback into 62-79%, then a 1m break back. Stop past the leg start, target the leg end. Grey if it fights the weighted bias.
 //  AMD  = Asia, London or 8:00-9:30 range, a false break of one side, then a 1m break back inside. Stop past the false break, target the other side. Grey if it fights a straight trend.
 //  MR   = price stretches 2 SD from the 6 PM VWAP, then a 1m break back. Stop past the extreme, target the VWAP. It fades moves on purpose, so no trend filter.
-//  ORB  = Cole's opening range: high and low of 9:30-9:45. First 5m close outside it that has a strong candle, or the daily trend, or a hard rejection off the other side first. Stop at the middle of the range, target 1.5R, until 2:30 PM. Grey if it fights a straight trend.
-//         If that stop is hit, reverse at once from the middle: stop past the side that failed, target 3R. Has its own on / off switch. These two targets are Cole's fixed plan, not the nearest level.
+//  ORB  = Cole's opening range: high and low of 9:30-9:45. First 5m close outside it that has a strong candle, or the daily trend, or a hard rejection off the other side first. Until 2:30 PM. Stop past the other side of the range. Target the NEAREST level ahead (same levels as ICT); it must pay 1.5R, or there is no trade. No level ahead = 1.5R. Grey against trend / weighted bias.
+//         If that stop is hit, reverse at once: stop past the high / low of the failed trade, same target rule, so it is rare. Settings: "Use 1.5R" takes the trade anyway when the nearest level is too close.
+//  WEIGHTED BIAS = New York's first hour 4 (9:30 open to 10:30, held until the next one), daily 3, 4H 2, 15m 1 (last closed candle against its 10-candle average). Above 0 = up, below 0 = down, 0 = split. Weights are in the settings. CRT, ICT, OTE and ORB turn grey against it or when it is split; AMD and MR only show it.
 //  GREY = low confluence, AGAINST TREND (last 4h or 6h nearly a straight line the other way) or AGAINST BIAS. Grey trades are counted apart from the main results.
 //  MARKET (trending, sideways, wild, chop) is in every label's hover text and in the "Now" row of the table.
-//  Not in yet: the weighted bias (New York open 4, daily 3, 4H 2, 15m 1) and the steps the videos require.
+//  Not in yet: the steps the videos require.
 //  No trade below 1:1 in any model (Cole 2026-12-26): the stop stays past the extreme and the target at the real level; if that pays less than the risk, there is no trade.
 //  Not a proven edge: these are the plain models, for review. Stop counts first, 0.5 pt cost, flat 16:05 ET. Every statement is on ONE line.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("Six models review v1 (NQ)", shorttitle = "6M v1", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500, max_bars_back = 500)
+indicator("Six models review v2 (MNQ 1m)", shorttitle = "6M v2", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500, max_bars_back = 500)
 
 gM = "Models"
 onCRT = input.bool(true, "CRT", group = gM)
@@ -34,6 +35,13 @@ minRR = input.float(1.0, "Skip any trade that pays less than this R", minval = 0
 oneOpen = input.bool(true, "Skip a repeat while the same model is already in that direction", group = gS)
 sdN = input.float(2.0, "Mean reversion: stretch from VWAP (SD)", minval = 0.5, step = 0.5, group = gS)
 esSym = input.symbol("CME_MINI:ES1!", "SMT symbol", group = gS)
+gB = "Weighted bias"
+useB = input.bool(true, "Grey out CRT, ICT, OTE and ORB trades against the bias", group = gB)
+wNY = input.int(4, "New York first hour", minval = 0, maxval = 10, group = gB)
+wD = input.int(3, "Daily", minval = 0, maxval = 10, group = gB)
+w4 = input.int(2, "4H", minval = 0, maxval = 10, group = gB)
+w15 = input.int(1, "15m", minval = 0, maxval = 10, group = gB)
+orbT = input.string("Skip the trade", "ORB: nearest level pays under 1.5R", options = ["Skip the trade", "Use 1.5R"], group = gS)
 gN = "Almost hit the target"
 showN = input.bool(true, "Second table: almost hit the target = win", group = gN)
 nearP = input.float(90, "Almost = this % of the way to the target", minval = 50, maxval = 99, step = 5, group = gN)
@@ -86,12 +94,31 @@ int tr1h = request.security(syminfo.tickerid, "60", trendOf(5), lookahead = barm
 int tr4h = request.security(syminfo.tickerid, "240", trendOf(5), lookahead = barmerge.lookahead_on)
 int trD = request.security(syminfo.tickerid, "D", trendOf(3), lookahead = barmerge.lookahead_on)
 [dC, dE] = request.security(syminfo.tickerid, "D", [close[1], ta.ema(close, 20)[1]], lookahead = barmerge.lookahead_on)
+[kD, eD] = request.security(syminfo.tickerid, "D", [close[1], ta.ema(close, 10)[1]], lookahead = barmerge.lookahead_on)
+[k4, e4] = request.security(syminfo.tickerid, "240", [close[1], ta.ema(close, 10)[1]], lookahead = barmerge.lookahead_on)
+[k15, e15] = request.security(syminfo.tickerid, "15", [close[1], ta.ema(close, 10)[1]], lookahead = barmerge.lookahead_on)
 [pdH, pdL] = request.security(syminfo.tickerid, "D", [high[1], low[1]], lookahead = barmerge.lookahead_on)
 [s15H, s15L] = request.security(syminfo.tickerid, "15", swingOf(3), lookahead = barmerge.lookahead_on)
 [s5H, s5L] = request.security(syminfo.tickerid, "5", swingOf(3), lookahead = barmerge.lookahead_on)
 [h1AH, h1AL, h1AO, h1AC, h1BH, h1BL, h1BC, h1T, h1S] = request.security(syminfo.tickerid, "60", [high[2], low[2], open[2], close[2], high[1], low[1], close[1], time, time[2]], lookahead = barmerge.lookahead_on)
 [h4AH, h4AL, h4AO, h4AC, h4BH, h4BL, h4BC, h4T, h4S] = request.security(syminfo.tickerid, "240", [high[2], low[2], open[2], close[2], high[1], low[1], close[1], time, time[2]], lookahead = barmerge.lookahead_on)
 [esH, esL] = request.security(esSym, timeframe.period, [high, low])
+
+// ── weighted bias (Cole 2026-12-26): New York's first hour, daily, 4H, 15m ──
+var float nyO = na
+var int bNY = 0
+if sm == 930
+    nyO := open
+if sm == 989 and not na(nyO)
+    bNY := close > nyO ? 1 : close < nyO ? -1 : 0
+sgn(float v) => v > 0 ? 1 : v < 0 ? -1 : 0
+int bD = sgn(kD - eD)
+int b4 = sgn((sm % 240 == 239 ? close : k4) - e4)
+int b15 = sgn((sm % 15 == 14 ? close : k15) - e15)
+int wB = wNY * bNY + wD * bD + w4 * b4 + w15 * b15
+int wT = wNY + wD + w4 + w15
+arw(int v) => v > 0 ? "up" : v < 0 ? "down" : "flat"
+string biasTx = (wB > 0 ? "UP +" : wB < 0 ? "DOWN " : "SPLIT ") + str.tostring(wB) + " of " + str.tostring(wT) + " (New York " + arw(bNY) + ", daily " + arw(bD) + ", 4H " + arw(b4) + ", 15m " + arw(b15) + ")"
 
 // ── session ranges: Asia 20:00-00:00, London 2:00-9:30, pre-market 8:00-9:30 ET ──
 rangeOf(int a, int b) =>
@@ -183,7 +210,7 @@ bool u6 = sweptHi(s15H)
 string swLo = l1 ? "yesterday's low" : l2 ? "Asia low" : l3 ? "London low" : l4 ? "last 4H low" : l5 ? "last 1H low" : l6 ? "15m swing low" : ""
 string swHi = u1 ? "yesterday's high" : u2 ? "Asia high" : u3 ? "London high" : u4 ? "last 4H high" : u5 ? "last 1H high" : u6 ? "15m swing high" : ""
 
-// ── SMT: NQ and ES disagree about a new extreme (last 15 minutes against the 45 before) ──
+// ── SMT: MNQ and ES disagree about a new extreme (last 15 minutes against the 45 before) ──
 float nL0 = ta.lowest(low, 15)
 float nL1 = ta.lowest(low, 45)[15]
 float eL0 = ta.lowest(esL, 15)
@@ -278,7 +305,9 @@ openPos(int m, int d, float ent, float stp, float full, string swx, string why, 
     float a4 = nz(m == 1 or lim ? ln4[1] : ln4)
     float a6 = nz(m == 1 or lim ? ln6[1] : ln6)
     float ln = math.abs(a6) > math.abs(a4) ? a6 : a4
-    bool agB = (m == 0 or m == 1) and tr15 != d and tr1h != d and tr4h != d and trD != d
+    int wb = nz(m == 1 or lim ? wB[1] : wB)
+    string bTx = m == 1 or lim ? biasTx[1] : biasTx
+    bool agB = useB and wT > 0 and (m == 0 or m == 1 or m == 2 or m == 5) and wb * d <= 0
     bool agT = (m == 0 or m == 1 or m == 3 or m == 5) and ln * d < 0 and ln * ln >= 0.8
     float risk = d * (ent - stp)
     float sw5 = d == 1 ? s5H : s5L
@@ -301,9 +330,9 @@ openPos(int m, int d, float ent, float stp, float full, string swx, string why, 
         bool vis = (showW or not weak) and not (hideBad and (agT or agB))
         box b1 = vis ? box.new(bar_index, math.max(tg, ent), bar_index + 1, math.min(tg, ent), border_color = color.new(pc, 40), bgcolor = color.new(pc, weak ? 90 : 80)) : na
         box b2 = vis ? box.new(bar_index, math.max(ent, stp), bar_index + 1, math.min(ent, stp), border_color = color.new(lc, 40), bgcolor = color.new(lc, weak ? 90 : 80)) : na
-        string tip = id + (d == 1 ? "  LONG  " : "  SHORT  ") + str.format_time(time, "HH:mm", NY) + " ET" + (agT ? "  (low confluence: against a straight trend)" : agB ? "  (low confluence: 15m, 1H, 4H and daily all disagree)" : weak ? "  (low confluence)" : "") + "\nMARKET: " + regR + "\nWHY: " + why + "\nENTRY " + f2(ent) + "\nSTOP " + f2(stp) + " (" + str.tostring(risk, "#.##") + " pts)\nTARGET " + f2(tg) + " (" + str.tostring(rr, "#.##") + "R" + (quick ? ", quick 5m level" : "") + ")\nCHECKS " + str.tostring(pts) + "/5\n" + (c1 ? "✓" : "✗") + " 4H or daily trend agrees\n" + (m == 5 ? (c2 ? "✓ " + swn : "✗ the other side was not rejected first") : c2 ? "✓ swept " + swn : "✗ no key level swept") + "\n" + (c3 ? "✓" : "✗") + " strong candle or FVG our way\n" + (c4 ? "✓" : "✗") + " SMT with ES\n" + (c5 ? "✓" : "✗") + (m == 5 ? " strong 5m candle out of the range" : " cheap half of yesterday's range (expensive for shorts)") + "\n15m trend " + (tr15 == d ? "agrees" : "disagrees") + ", 1H trend " + (tr1h == d ? "agrees" : "disagrees")
+        string tip = id + (d == 1 ? "  LONG  " : "  SHORT  ") + str.format_time(time, "HH:mm", NY) + " ET" + (agT ? "  (low confluence: against a straight trend)" : agB ? "  (low confluence: the weighted bias does not agree)" : weak ? "  (low confluence)" : "") + "\nMARKET: " + regR + "\nBIAS: " + bTx + "\nWHY: " + why + "\nENTRY " + f2(ent) + "\nSTOP " + f2(stp) + " (" + str.tostring(risk, "#.##") + " pts)\nTARGET " + f2(tg) + " (" + str.tostring(rr, "#.##") + "R" + (quick ? ", quick 5m level" : "") + ")\nCHECKS " + str.tostring(pts) + "/5\n" + (c1 ? "✓" : "✗") + " 4H or daily trend agrees\n" + (m == 5 ? (c2 ? "✓ " + swn : "✗ the other side was not rejected first") : c2 ? "✓ swept " + swn : "✗ no key level swept") + "\n" + (c3 ? "✓" : "✗") + " strong candle or FVG our way\n" + (c4 ? "✓" : "✗") + " SMT with ES\n" + (c5 ? "✓" : "✗") + (m == 5 ? " strong 5m candle out of the range" : " cheap half of yesterday's range (expensive for shorts)") + "\n15m trend " + (tr15 == d ? "agrees" : "disagrees") + ", 1H trend " + (tr1h == d ? "agrees" : "disagrees")
         if vis
-            label.new(bar_index, d == 1 ? low : high, id + (agT ? "\nAGAINST TREND" : agB ? "\nAGAINST BIAS" : weak ? " low" : "") + "\n" + str.tostring(pts) + "/5 · " + str.tostring(rr, "#.#") + "R", style = d == 1 ? label.style_label_up : label.style_label_down, color = weak ? color.new(color.gray, 50) : color.new(d == 1 ? bullC : bearC, 10), textcolor = color.white, size = size.small, tooltip = tip)
+            label.new(bar_index, d == 1 ? low : high, id + (agT ? "\nAGAINST TREND" : agB ? (wb == 0 ? "\nBIAS SPLIT" : "\nAGAINST BIAS") : weak ? " low" : "") + "\n" + str.tostring(pts) + "/5 · " + str.tostring(rr, "#.#") + "R", style = d == 1 ? label.style_label_up : label.style_label_down, color = weak ? color.new(color.gray, 50) : color.new(d == 1 ? bullC : bearC, 10), textcolor = color.white, size = size.small, tooltip = tip)
         ps.push(Pos.new(m, d, ent, stp, tg, weak, (m == 1 or lim) and (d == 1 ? low <= stp : high >= stp), 0.0, id, b1, b2))
         if not weak
             alert(id + (d == 1 ? " LONG " : " SHORT ") + "entry " + f2(ent) + " stop " + f2(stp) + " target " + f2(tg), alert.freq_once_per_bar_close)
@@ -591,7 +620,7 @@ ote(int tf) =>
 ote(5)
 ote(15)
 
-// ── ORB: 9:30-9:45 range, 5m close outside it, then the reversal if the stop is hit ──
+// ── ORB: 9:30-9:45 range, 5m close outside it, stop past the other side, nearest level as target, then the reversal if the stop is hit ──
 var float orH = na
 var float orL = na
 var int orN = 0
@@ -607,6 +636,15 @@ var bool cHi = true
 var bool cLo = true
 var int oD = 0
 var float oT = na
+var float oS = na
+var float oX = na
+orbTg(int d, float e, float k, bool old) =>
+    float best = na
+    array<float> lv = d == 1 ? (old ? array.from(pdH[1], asH[1], loH[1], h4BH[1], h1BH[1], s15H[1]) : array.from(pdH, asH, loH, h4BH, h1BH, s15H)) : (old ? array.from(pdL[1], asL[1], loL[1], h4BL[1], h1BL[1], s15L[1]) : array.from(pdL, asL, loL, h4BL, h1BL, s15L))
+    for v in lv
+        if not na(v) and d * (v - e) > 0 and (na(best) or d * (best - v) > 0)
+            best := v
+    na(best) ? e + d * 1.5 * k : d * (best - e) >= 1.5 * k ? best : orbT == "Use 1.5R" ? e + d * 1.5 * k : na
 if newDay
     orH := na
     orL := na
@@ -624,17 +662,19 @@ if barstate.isconfirmed
         orH := orN == 0 ? high : math.max(orH, high)
         orL := orN == 0 ? low : math.min(orL, low)
         orN += 1
-    float mid = (orH + orL) / 2
     float wid = orH - orL
     if oD != 0
-        if oD == 1 ? low <= mid : high >= mid
+        if oD == 1 ? low <= oS : high >= oS
             int rd = -oD
-            float bad = (oD == 1 ? orH : orL) + 2 * oD
+            float rs = (oD == 1 ? math.max(orH, oX) : math.min(orL, oX)) + 2 * oD
+            float rt = orbTg(rd, oS, math.abs(rs - oS), true)
             oD := 0
-            if onRV and onORB and not flatNow
-                openPos(5, rd, mid, bad, mid + 3 * rd * math.abs(bad - mid), "the first break failed", "the first opening range trade was stopped at the middle of the range " + f2(orL) + " - " + f2(orH) + ", so reverse at once. Stop past the side that failed, target 3R", true, false)
+            if onRV and onORB and not flatNow and not na(rt)
+                openPos(5, rd, oS, rs, rt, "the first break failed", "the first opening range trade was stopped past the other side of the range " + f2(orL) + " - " + f2(orH) + ", so reverse at once. Stop past the extreme of the failed trade, target the nearest level (1.5R or better)", true, false)
         else if (oD == 1 ? high >= oT : low <= oT) or flatNow
             oD := 0
+        else
+            oX := oD == 1 ? math.max(oX, high) : math.min(oX, low)
     if sm >= 945 and sm < 1230 and orN >= 14
         int fid = int(sm / 5)
         o5o := fid != o5id ? open : o5o
@@ -649,10 +689,15 @@ if barstate.isconfirmed
             bool dayOk = bd != 0 and bd * (dC - dE) > 0
             if bd != 0 and not orDone and (strong or rej or dayOk)
                 orDone := true
-                oD := bd
-                oT := close + 1.5 * (close - mid)
-                if onORB
-                    openPos(5, bd, close, mid, oT, rej ? "rejected the other side first" : "", "opening range " + f2(orL) + " - " + f2(orH) + ", 5m close " + (bd == 1 ? "above" : "below") + " it with " + (strong ? "a strong candle" : rej ? "a hard rejection off the other side first" : "the daily trend") + ". Stop at the middle of the range, target 1.5R", false, strong)
+                float os = (bd == 1 ? orL : orH) - 2 * bd
+                float ot = orbTg(bd, close, math.abs(close - os), false)
+                if not na(ot)
+                    oD := bd
+                    oS := os
+                    oT := ot
+                    oX := bd == 1 ? high : low
+                if onORB and not na(ot)
+                    openPos(5, bd, close, os, ot, rej ? "rejected the other side first" : "", "opening range " + f2(orL) + " - " + f2(orH) + ", 5m close " + (bd == 1 ? "above" : "below") + " it with " + (strong ? "a strong candle" : rej ? "a hard rejection off the other side first" : "the daily trend") + ". Stop past the other side of the range, target the nearest level (1.5R or better)", false, strong)
             tHi := tHi or o5h >= orH
             tLo := tLo or o5l <= orL
             cHi := cHi and close <= orH
@@ -664,9 +709,9 @@ if barstate.isconfirmed
 var table st = table.new(position.top_right, 5, 8, bgcolor = color.new(color.black, 70), border_width = 0)
 if barstate.islast
     table.cell(st, 0, 7, "Now", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
-    table.cell(st, 1, 7, regR, text_color = color.white, text_size = size.small)
+    table.cell(st, 1, 7, regR + ", bias " + (wB > 0 ? "+" : "") + str.tostring(wB), text_color = color.white, text_size = size.small)
 if barstate.islast
-    table.cell(st, 0, 0, timeframe.isminutes and timeframe.multiplier == 1 ? "Six models v1" : "⚠ use a 1m chart", text_color = color.white, text_size = size.small, text_halign = text.align_left)
+    table.cell(st, 0, 0, timeframe.isminutes and timeframe.multiplier == 1 ? "Six models v2" : "⚠ use a 1m chart", text_color = color.white, text_size = size.small, text_halign = text.align_left)
     table.cell(st, 1, 0, "W / L", text_color = color.silver, text_size = size.small)
     table.cell(st, 2, 0, "Avg R", text_color = color.silver, text_size = size.small)
     table.cell(st, 3, 0, "Low W / L", text_color = color.gray, text_size = size.small)
