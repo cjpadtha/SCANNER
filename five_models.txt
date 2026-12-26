@@ -241,31 +241,61 @@ busy(int m, int d) =>
                 b := true
     b
 
+// regime (Cole 2026-12-26): moving? trending? sideways? wild? chop? From the last 4 hours; activity against the same clock hours of the last 10 days
+float rg4 = ta.highest(high, 240) - ta.lowest(low, 240)
+float path4 = math.sum(math.abs(close - close[5]), 236) / 5
+var array<float> rgH = array.new_float(14400, na)
+var array<int> rgN = array.new_int(1440, 0)
+int mod4 = hour(time, NY) * 60 + minute(time, NY)
+float rgM = na
+if rgN.get(mod4) >= 3
+    array<float> tmpR = array.new_float(0)
+    for q9 = 0 to 9
+        float v9 = rgH.get(mod4 * 10 + q9)
+        if not na(v9)
+            tmpR.push(v9)
+    rgM := tmpR.median()
+if barstate.isconfirmed and not na(rg4)
+    rgH.set(mod4 * 10 + rgN.get(mod4) % 10, rg4)
+    rgN.set(mod4, rgN.get(mod4) + 1)
+float act4 = rg4 / rgM
+// straight trend (Cole 2026-12-26): how straight the last 4h / 6h are, -1 = straight down, +1 = straight up
+float ln4 = ta.correlation(close, bar_index, 240)
+float ln6 = ta.correlation(close, bar_index, 360)
+string sizeR = na(act4) ? "" : act4 < 0.7 ? "quiet, " : act4 > 1.5 ? "wild, " : "normal size, "
+string shapeR = nz(ln4 * ln4) >= 0.6 ? (ln4 > 0 ? "trending UP" : "trending DOWN") : path4 > 3.58 * rg4 ? "chop" : "sideways"
+string regR = sizeR + shapeR
+hideBad = input.bool(false, "Hide trades against the trend / bias", group = gS)
 openPos(int m, int d, float ent, float stp, float full, string swx, string why) =>
+    float a4 = nz(m == 1 ? ln4[1] : ln4)
+    float a6 = nz(m == 1 ? ln6[1] : ln6)
+    float ln = math.abs(a6) > math.abs(a4) ? a6 : a4
+    bool agB = (m == 0 or m == 1) and tr15 != d and tr1h != d and tr4h != d and trD != d
+    bool agT = (m == 0 or m == 1 or m == 3) and ln * d < 0 and ln * ln >= 0.8
     float risk = d * (ent - stp)
     float sw5 = d == 1 ? s5H : s5L
     bool quick = tgtM != "Full target" and d * (sw5 - ent) >= minRR * risk and d * (full - sw5) > 0
     float tg = quick ? sw5 : full
     if okTime and risk >= minRisk and d * (tg - ent) > 0 and d * (tg - ent) >= minRR * risk and not (oneOpen and busy(m, d))
         float rr = d * (tg - ent) / risk
-        bool c1 = tr4h == d or trD == d
+        bool c1 = (tr4h == d or trD == d) and not agT
         string swn = swx != "" ? swx : d == 1 ? swLo : swHi
         bool c2 = swn != ""
         bool c3 = (d == 1 ? sinceDU : sinceDD) <= 15
         bool c4 = d == 1 ? smtU : smtD
         bool c5 = d * (ent - (pdH + pdL) / 2) < 0
         int pts = (c1 ? 1 : 0) + (c2 ? 1 : 0) + (c3 ? 1 : 0) + (c4 ? 1 : 0) + (c5 ? 1 : 0)
-        bool weak = pts < needPts
+        bool weak = pts < needPts or agT or agB
         cnt.set(m, cnt.get(m) + 1)
         string id = mName(m) + " " + str.format_time(time + 21600000, "MM/dd", NY) + " #" + str.tostring(cnt.get(m))
         color pc = weak ? color.gray : bullC
         color lc = weak ? color.gray : bearC
-        bool vis = showW or not weak
+        bool vis = (showW or not weak) and not (hideBad and (agT or agB))
         box b1 = vis ? box.new(bar_index, math.max(tg, ent), bar_index + 1, math.min(tg, ent), border_color = color.new(pc, 40), bgcolor = color.new(pc, weak ? 90 : 80)) : na
         box b2 = vis ? box.new(bar_index, math.max(ent, stp), bar_index + 1, math.min(ent, stp), border_color = color.new(lc, 40), bgcolor = color.new(lc, weak ? 90 : 80)) : na
-        string tip = id + (d == 1 ? "  LONG  " : "  SHORT  ") + str.format_time(time, "HH:mm", NY) + " ET" + (weak ? "  (low confluence)" : "") + "\nWHY: " + why + "\nENTRY " + f2(ent) + "\nSTOP " + f2(stp) + " (" + str.tostring(risk, "#.##") + " pts)\nTARGET " + f2(tg) + " (" + str.tostring(rr, "#.##") + "R" + (quick ? ", quick 5m level" : "") + ")\nCHECKS " + str.tostring(pts) + "/5\n" + (c1 ? "✓" : "✗") + " 4H or daily trend agrees\n" + (c2 ? "✓ swept " + swn : "✗ no key level swept") + "\n" + (c3 ? "✓" : "✗") + " strong candle or FVG our way\n" + (c4 ? "✓" : "✗") + " SMT with ES\n" + (c5 ? "✓" : "✗") + " cheap half of yesterday's range (expensive for shorts)\n15m trend " + (tr15 == d ? "agrees" : "disagrees") + ", 1H trend " + (tr1h == d ? "agrees" : "disagrees")
+        string tip = id + (d == 1 ? "  LONG  " : "  SHORT  ") + str.format_time(time, "HH:mm", NY) + " ET" + (agT ? "  (low confluence: against a straight trend)" : agB ? "  (low confluence: 15m, 1H, 4H and daily all disagree)" : weak ? "  (low confluence)" : "") + "\nMARKET: " + regR + "\nWHY: " + why + "\nENTRY " + f2(ent) + "\nSTOP " + f2(stp) + " (" + str.tostring(risk, "#.##") + " pts)\nTARGET " + f2(tg) + " (" + str.tostring(rr, "#.##") + "R" + (quick ? ", quick 5m level" : "") + ")\nCHECKS " + str.tostring(pts) + "/5\n" + (c1 ? "✓" : "✗") + " 4H or daily trend agrees\n" + (c2 ? "✓ swept " + swn : "✗ no key level swept") + "\n" + (c3 ? "✓" : "✗") + " strong candle or FVG our way\n" + (c4 ? "✓" : "✗") + " SMT with ES\n" + (c5 ? "✓" : "✗") + " cheap half of yesterday's range (expensive for shorts)\n15m trend " + (tr15 == d ? "agrees" : "disagrees") + ", 1H trend " + (tr1h == d ? "agrees" : "disagrees")
         if vis
-            label.new(bar_index, d == 1 ? low : high, id + (weak ? " low" : "") + "\n" + str.tostring(pts) + "/5 · " + str.tostring(rr, "#.#") + "R", style = d == 1 ? label.style_label_up : label.style_label_down, color = weak ? color.new(color.gray, 50) : color.new(d == 1 ? bullC : bearC, 10), textcolor = color.white, size = size.small, tooltip = tip)
+            label.new(bar_index, d == 1 ? low : high, id + (agT ? "\nAGAINST TREND" : agB ? "\nAGAINST BIAS" : weak ? " low" : "") + "\n" + str.tostring(pts) + "/5 · " + str.tostring(rr, "#.#") + "R", style = d == 1 ? label.style_label_up : label.style_label_down, color = weak ? color.new(color.gray, 50) : color.new(d == 1 ? bullC : bearC, 10), textcolor = color.white, size = size.small, tooltip = tip)
         ps.push(Pos.new(m, d, ent, stp, tg, weak, m == 1 and (d == 1 ? low <= stp : high >= stp), 0.0, id, b1, b2))
         if not weak
             alert(id + (d == 1 ? " LONG " : " SHORT ") + "entry " + f2(ent) + " stop " + f2(stp) + " target " + f2(tg), alert.freq_once_per_bar_close)
@@ -343,11 +373,11 @@ crt("1H", h1AH, h1AL, h1AO, h1AC, h1BH, h1BL, h1BC, h1T, h1S, 60)
 crt("4H", h4AH, h4AL, h4AO, h4AC, h4BH, h4BL, h4BC, h4T, h4S, 240)
 
 // ── ICT: sweep, 1m break, FVG, then the return to the FVG ──
-nextLiq(int d, float e, float k) =>
+nextLiq(int d, float e) =>
     float best = na
     array<float> lv = d == 1 ? array.from(pdH, asH, loH, h4BH, h1BH, s15H) : array.from(pdL, asL, loL, h4BL, h1BL, s15L)
     for v in lv
-        if not na(v) and d * (v - e) >= k and (na(best) or d * (best - v) > 0)
+        if not na(v) and d * (v - e) > 0 and (na(best) or d * (best - v) > 0)
             best := v
     best
 ict(int d) =>
@@ -361,9 +391,8 @@ ict(int d) =>
     if barstate.isconfirmed
         if stage == 2
             if d == 1 ? low <= px : high >= px
-                float full = na(tg) ? px + 2 * (px - (ext - d * pad)) : tg
-                if onICT
-                    openPos(1, d, px, ext - d * pad, full, nm, "swept " + nm + ", 1m break of structure left an FVG, price came back to the FVG. Stop past the sweep, target " + (na(tg) ? "2R (no liquidity ahead)" : "the next liquidity"))
+                if onICT and not na(tg)
+                    openPos(1, d, px, ext - d * pad, tg, nm, "swept " + nm + ", 1m break of structure left an FVG, price came back to the FVG. Stop past the sweep, target the next liquidity")
                 stage := 0
             else if bar_index - t0 > 30 or (not na(tg) and (d == 1 ? high >= tg : low <= tg))
                 stage := 0
@@ -373,7 +402,7 @@ ict(int d) =>
                 stage := 0
             else if gb > extB
                 px := d == 1 ? gUt : gDt
-                tg := nextLiq(d, px, d * (px - (ext - d * pad)))
+                tg := nextLiq(d, px)
                 t0 := bar_index
                 stage := 2
             else if bar_index - t0 > 3
@@ -556,6 +585,9 @@ ote(15)
 
 // ── results table: strong trades and low-confluence trades apart ──
 var table st = table.new(position.top_right, 5, 7, bgcolor = color.new(color.black, 70), border_width = 0)
+if barstate.islast
+    table.cell(st, 0, 6, "Now", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(st, 1, 6, regR, text_color = color.white, text_size = size.small)
 if barstate.islast
     table.cell(st, 0, 0, timeframe.isminutes and timeframe.multiplier == 1 ? "Five models" : "⚠ use a 1m chart", text_color = color.white, text_size = size.small, text_halign = text.align_left)
     table.cell(st, 1, 0, "W / L", text_color = color.silver, text_size = size.small)
